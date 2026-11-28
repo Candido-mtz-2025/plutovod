@@ -58,6 +58,9 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/63232e7c6cb7a00013a6143a.m3u
 #EXTINF:-1 tvg-id="6a2068dc9ee0ad741ba81b9f" tvg-logo="https://images.pluto.tv/episodes/6a2068dc9ee0ad741ba81b9f/screenshot16_9_1780508893501.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Novidades Na Pluto" content-type="video",Guardiões dos Búfalos
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6a2068dc9ee0ad741ba81b9f.m3u8
 #EXTSIZE:medium
+#EXTINF:-1 tvg-id="6adb615978e140e3e4d69569" tvg-logo="https://images.pluto.tv/episodes/6adb615978e140e3e4d69569/screenshot16_9_1794506044004.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Novidades Na Pluto" content-type="video",Mãe!
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6adb615978e140e3e4d69569.m3u8
+#EXTSIZE:medium
 #EXTINF:-1 tvg-id="6aac1c91a586c4b3c9838fcb" tvg-logo="https://images.pluto.tv/episodes/6aac1c91a586c4b3c9838fcb/screenshot16_9_1789664401897.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Novidades Na Pluto" content-type="video",Cold Mountain
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6aac1c91a586c4b3c9838fcb.m3u8
 #EXTSIZE:medium
@@ -2422,6 +2425,9 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/639c895a4da5ab0013036ee2.m3u
 #EXTINF:-1 tvg-id="5fa15a9988d408001aa8f3d8" tvg-logo="https://images.pluto.tv/episodes/5fa15a9988d408001aa8f3d8/screenshot16_9_1769806442342.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Demência
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fa15a9988d408001aa8f3d8.m3u8
 #EXTSIZE:medium
+#EXTINF:-1 tvg-id="6310f32f37c5800013b6a070" tvg-logo="https://images.pluto.tv/episodes/6310f32f37c5800013b6a070/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Pânico Virtual
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6310f32f37c5800013b6a070.m3u8
+#EXTSIZE:medium
 #EXTINF:-1 tvg-id="61dee5a804ff25001a4b49a4" tvg-logo="https://images.pluto.tv/episodes/61dee5a804ff25001a4b49a4/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",O Dia Da Múmia
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/61dee5a804ff25001a4b49a4.m3u8
 #EXTSIZE:medium
@@ -2454,9 +2460,6 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/63bf1812d576210013055dc6.m3u
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="6399d2af8ba71d0013e46116" tvg-logo="https://images.pluto.tv/episodes/6399d2af8ba71d0013e46116/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Cabana da Possessão
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6399d2af8ba71d0013e46116.m3u8
-#EXTSIZE:medium
-#EXTINF:-1 tvg-id="6310f32f37c5800013b6a070" tvg-logo="https://images.pluto.tv/episodes/6310f32f37c5800013b6a070/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Pânico Virtual
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6310f32f37c5800013b6a070.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="603fb51e05d744001a21f9db" tvg-logo="https://images.pluto.tv/episodes/603fb51e05d744001a21f9db/screenshot16_9_1770061322167.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Megalodon
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/603fb51e05d744001a21f9db.m3u8
@@ -2619,6 +2622,9 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/600050b7375b54001a324361.m3u
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="5fa9b2fc9d991c001a9ce792" tvg-logo="https://images.pluto.tv/episodes/5fa9b2fc9d991c001a9ce792/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Ring Espiral
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fa9b2fc9d991c001a9ce792.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="60b68be52eecb3001af88826" tvg-logo="https://images.pluto.tv/episodes/60b68be52eecb3001af88826/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Os crimes de Limehouse
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/60b68be52eecb3001af88826.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="6012fac6b2c9b7001a3ee0cc" tvg-logo="https://images.pluto.tv/episodes/6012fac6b2c9b7001a3ee0cc/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Obsessão
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6012fac6b2c9b7001a3ee0cc.m3u8
@@ -4821,6 +4827,9 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/60a6c39c1297090013363075.m3u
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="637fceaaeaede80013796fe5" tvg-logo="https://images.pluto.tv/episodes/637fceaaeaede80013796fe5/screenshot16_9_1769819402215.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Romance" content-type="video",Kisna o Poeta Guerreiro
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/637fceaaeaede80013796fe5.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="6adb615978e140e3e4d69569" tvg-logo="https://images.pluto.tv/episodes/6adb615978e140e3e4d69569/screenshot16_9_1794506044004.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",Mãe!
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6adb615978e140e3e4d69569.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="6aac1c91a586c4b3c9838fcb" tvg-logo="https://images.pluto.tv/episodes/6aac1c91a586c4b3c9838fcb/screenshot16_9_1789664401897.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",Cold Mountain
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6aac1c91a586c4b3c9838fcb.m3u8
@@ -10087,11 +10096,11 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6124e921e347810013280575.m3u
 #EXTINF:-1 tvg-id="5ff35879042d2a001a20ae95" tvg-logo="https://images.pluto.tv/episodes/5ff35879042d2a001a20ae95/screenshot16_9_1769798528829.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Demônio da Algéria
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5ff35879042d2a001a20ae95.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="602e955f558c290014f902bb" tvg-logo="https://images.pluto.tv/episodes/602e955f558c290014f902bb/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Lobisomem
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e955f558c290014f902bb.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="602e9561558c290014f902e9" tvg-logo="https://images.pluto.tv/episodes/602e9561558c290014f902e9/screenshot16_9_1769822642063.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Diabo Branco
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e9561558c290014f902e9.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="602e955f558c290014f902bb" tvg-logo="https://images.pluto.tv/episodes/602e955f558c290014f902bb/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Lobisomem
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e955f558c290014f902bb.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="602e9579558c290014f9051f" tvg-logo="https://images.pluto.tv/episodes/602e9579558c290014f9051f/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Mundo Odeia-me
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e9579558c290014f9051f.m3u8

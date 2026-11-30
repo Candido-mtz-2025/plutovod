@@ -2461,9 +2461,6 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/63bf1812d576210013055dc6.m3u
 #EXTINF:-1 tvg-id="6310f32f37c5800013b6a070" tvg-logo="https://images.pluto.tv/episodes/6310f32f37c5800013b6a070/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Pânico Virtual
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6310f32f37c5800013b6a070.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="6399d2af8ba71d0013e46116" tvg-logo="https://images.pluto.tv/episodes/6399d2af8ba71d0013e46116/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Cabana da Possessão
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6399d2af8ba71d0013e46116.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="603fb51e05d744001a21f9db" tvg-logo="https://images.pluto.tv/episodes/603fb51e05d744001a21f9db/screenshot16_9_1770061322167.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Megalodon
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/603fb51e05d744001a21f9db.m3u8
 #EXTSIZE:medium
@@ -5209,11 +5206,11 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/658c894b7864330014313912.m3u
 #EXTINF:-1 tvg-id="5fd8ca1aed4edc001b0005db" tvg-logo="https://images.pluto.tv/episodes/5fd8ca1aed4edc001b0005db/screenshot16_9_1769819043811.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",De Amor e Trevas
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fd8ca1aed4edc001b0005db.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="65d615929255690013a0b0c4" tvg-logo="https://images.pluto.tv/episodes/65d615929255690013a0b0c4/screenshot16_9_1785490202598.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",In Bloom
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/65d615929255690013a0b0c4.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="5f85f52b377682001a58809f" tvg-logo="https://images.pluto.tv/episodes/5f85f52b377682001a58809f/screenshot16_9_1784724122640.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",Era uma vez em Nova York
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5f85f52b377682001a58809f.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="65d615929255690013a0b0c4" tvg-logo="https://images.pluto.tv/episodes/65d615929255690013a0b0c4/screenshot16_9_1785490202598.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",In Bloom
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/65d615929255690013a0b0c4.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="5f85f556377682001a588416" tvg-logo="https://images.pluto.tv/episodes/5f85f556377682001a588416/screenshot16_9_1769794574808.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Drama" content-type="video",Entre Nós
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5f85f556377682001a588416.m3u8
@@ -8026,14 +8023,14 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/600ae7d72816a5001aa1424c.m3u
 #EXTINF:-1 tvg-id="5fbe7da1bb848f0013e6504c" tvg-logo="https://images.pluto.tv/episodes/5fbe7da1bb848f0013e6504c/screenshot16_9_1769813282028.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",Serena
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fbe7da1bb848f0013e6504c.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="65d615929255690013a0b0c4" tvg-logo="https://images.pluto.tv/episodes/65d615929255690013a0b0c4/screenshot16_9_1785490202598.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",In Bloom
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/65d615929255690013a0b0c4.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="62f3bf9142b796001bbf18b8" tvg-logo="https://images.pluto.tv/episodes/62f3bf9142b796001bbf18b8/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",Um Amor Inesperado
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/62f3bf9142b796001bbf18b8.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="62f3d091946347001bee4d46" tvg-logo="https://images.pluto.tv/episodes/62f3d091946347001bee4d46/screenshot16_9_1769803942917.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",Um Novo Conto de Cinderela
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/62f3d091946347001bee4d46.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="65d615929255690013a0b0c4" tvg-logo="https://images.pluto.tv/episodes/65d615929255690013a0b0c4/screenshot16_9_1785490202598.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",In Bloom
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/65d615929255690013a0b0c4.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="60a41950d9b0ce0014e6c593" tvg-logo="https://images.pluto.tv/episodes/60a41950d9b0ce0014e6c593/screenshot16_9_1769805005046.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Mulheres Protagonistas" content-type="video",Uma noite de loucuras
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/60a41950d9b0ce0014e6c593.m3u8

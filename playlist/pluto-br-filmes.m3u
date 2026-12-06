@@ -2596,9 +2596,6 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fa15a7b88d408001aa8f081.m3u
 #EXTINF:-1 tvg-id="600050b9375b54001a324397" tvg-logo="https://images.pluto.tv/episodes/600050b9375b54001a324397/screenshot16_9_1769714282806.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Adaline: A Exorcisada
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/600050b9375b54001a324397.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="5fd23e142fd74a0014ced4b2" tvg-logo="https://images.pluto.tv/episodes/5fd23e142fd74a0014ced4b2/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Classroom 6: A Sala do Mal
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fd23e142fd74a0014ced4b2.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="5fa15a8e88d408001aa8f287" tvg-logo="https://images.pluto.tv/episodes/5fa15a8e88d408001aa8f287/screenshot16_9_1769802122050.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Cine Terror" content-type="video",Ring 0: O chamado
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5fa15a8e88d408001aa8f287.m3u8
 #EXTSIZE:medium
@@ -9919,11 +9916,11 @@ https://pluto-br-ssiptv.bepigaucho.workers.dev/play/6124e921e347810013280575.m3u
 #EXTINF:-1 tvg-id="5ff35879042d2a001a20ae95" tvg-logo="https://images.pluto.tv/episodes/5ff35879042d2a001a20ae95/screenshot16_9_1769798528829.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Demônio da Algéria
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/5ff35879042d2a001a20ae95.m3u8
 #EXTSIZE:medium
-#EXTINF:-1 tvg-id="602e955f558c290014f902bb" tvg-logo="https://images.pluto.tv/episodes/602e955f558c290014f902bb/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Lobisomem
-https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e955f558c290014f902bb.m3u8
-#EXTSIZE:medium
 #EXTINF:-1 tvg-id="602e9561558c290014f902e9" tvg-logo="https://images.pluto.tv/episodes/602e9561558c290014f902e9/screenshot16_9_1769822642063.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Diabo Branco
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e9561558c290014f902e9.m3u8
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="602e955f558c290014f902bb" tvg-logo="https://images.pluto.tv/episodes/602e955f558c290014f902bb/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Lobisomem
+https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e955f558c290014f902bb.m3u8
 #EXTSIZE:medium
 #EXTINF:-1 tvg-id="602e9579558c290014f9051f" tvg-logo="https://images.pluto.tv/episodes/602e9579558c290014f9051f/screenshot16_9.jpg?fill=blur&fit=fill&fm=jpg&h=540&q=75&w=960" group-title="Era de Ouro do Cinema" content-type="video",O Mundo Odeia-me
 https://pluto-br-ssiptv.bepigaucho.workers.dev/play/602e9579558c290014f9051f.m3u8

@@ -15,7 +15,6 @@ const b64d = (s) => atob(s.replace(/-/g, '+').replace(/_/g, '/'));
 
 const baseHeaders = (env, extra = {}) => {
   const h = { 'user-agent': UA, origin: 'https://pluto.tv', referer: 'https://pluto.tv/', ...extra };
-  if (env.FORWARDED_FOR_IP) h['x-forwarded-for'] = env.FORWARDED_FOR_IP;
   return h;
 };
 
@@ -36,13 +35,14 @@ function hostAllowed(hostname, env) {
 async function boot(env, f) {
   const p = new URLSearchParams({
     appName: 'web', appVersion: '9.0.0-0', deviceVersion: '124.0.0', deviceModel: 'web', deviceMake: 'chrome',
-    deviceType: 'web', clientID: crypto.randomUUID(), clientModelNumber: '1.0.0', serverSideAds: 'false',
+    deviceType: 'web', clientID: crypto.randomUUID(), clientModelNumber: '1.0.0', serverSideAds: 'true',
     drmCapabilities: 'widevine:L3', blockingMode: '', notificationVersion: '1', appLaunchCount: '', lastAppLaunchDate: '',
   });
   const r = await f(`${env.PLUTO_BOOT_URL || BOOT}?${p}`, { headers: baseHeaders(env, { accept: 'application/json' }) });
   if (!r.ok) throw new Error(`boot HTTP ${r.status}`);
   const d = await r.json();
   if (!d.sessionToken) throw new Error('boot sem sessionToken');
+  if ((d.session?.countryCode || d.countryCode) !== 'BR') throw new Error('Região Brasil não confirmada; reprodução indisponível.');
   return { token: d.sessionToken, params: d.stitcherParams || '', stitcher: d.servers?.stitcher || STITCHER };
 }
 

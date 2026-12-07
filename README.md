@@ -48,8 +48,7 @@ https://SEU-WORKER/play/<id>.m3u8
    - Rode o workflow **Publicar Worker (Cloudflare)** (aba Actions). Anote a URL `https://pluto-br-ssiptv.<conta>.workers.dev`.
 3. No GitHub: *Settings → Secrets and variables → Actions → **Variables***: crie `RESOLVER_BASE_URL` com a URL do Worker (sem `/` no final).
 4. **Região Brasil (importante):** os runners do GitHub ficam nos EUA e a Pluto filtra o catálogo por IP.
-   Se o job falhar com `país "US"`, coloque um IP brasileiro em `forwardedForIp` no `config.json`
-   (e, se necessário, em `FORWARDED_FOR_IP` no `worker/wrangler.toml`), ou use um *self-hosted runner* no Brasil.
+   Se a região Brasil não for confirmada, a operação é interrompida. Não falsifique cabeçalhos de origem.
 5. Rode o workflow **Atualizar lista M3U** manualmente uma vez (aba Actions → Run workflow).
 6. No SS IPTV, adicione a lista:
    `https://raw.githubusercontent.com/SEU-USUARIO/SEU-REPO/main/playlist/pluto-br-filmes.m3u`
@@ -59,7 +58,6 @@ https://SEU-WORKER/play/<id>.m3u8
 |---|---|
 | `includeSeries` | `true` inclui episódios das séries (a lista fica bem maior) |
 | `excludeCategories` | categorias a ignorar |
-| `forwardedForIp` | IP BR para a sessão da Pluto |
 | `graceRuns` / `minKeepRatio` | tolerância antes de remover / proteção contra catálogo incompleto |
 | `ssiptv.extSize` / `ssiptv.contentType` | tags do SS IPTV |
 | `verify.sample` / `verify.minSuccess` | quantos links testar por execução / taxa mínima de sucesso |
@@ -75,4 +73,5 @@ https://SEU-WORKER/play/<id>.m3u8
 ## Limitações
 - A API da Pluto não é pública/documentada e pode mudar; por isso existem o `probe`, a proteção de catálogo e os testes.
 - Conteúdo geoblocado: só toca se a Pluto aceitar a origem como Brasil.
-- Com `serverSideAds=false` a sessão pede o stream sem anúncios injetados; a Pluto pode inserir anúncios mesmo assim.
+- A sessão solicita anúncios do servidor (`serverSideAds=true`); não deve remover anúncios.
+- A API não documentada e a redistribuição de streams exigem autorização do provedor. Não publique nem exponha o Worker antes de verificar essa autorização e os controles de acesso.

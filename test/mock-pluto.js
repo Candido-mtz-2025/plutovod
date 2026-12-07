@@ -14,6 +14,8 @@ export function startMock() {
     const p = u.pathname;
     if (p === '/boot') {
       st.bootCalls++;
+      st.lastAds = u.searchParams.get('serverSideAds');
+      st.lastForwardedFor = req.headers['x-forwarded-for'];
       return json({ sessionToken: st.token, stitcherParams: 'appName=web&deviceId=abc', servers: { stitcher: st.url }, session: { countryCode: st.country } });
     }
     if (p.startsWith('/vod/')) {

@@ -75,6 +75,9 @@ test('fluxo completo: coleta paginada -> M3U -> Worker -> reprodução', async (
     // país errado é rejeitado
     mock.st.country = 'US';
     await assert.rejects(run({ root, cfg, env, now: 'r5', log: silent }), /país "US"/);
+    assert.equal((await handleRequest(new Request('http://w/play/act0001.m3u8'), { ...env, FORWARDED_FOR_IP: '1.1.1.1' })).status, 502);
+    assert.equal(mock.st.lastAds, 'true');
+    assert.equal(mock.st.lastForwardedFor, undefined);
   } finally {
     await worker.close();
     await mock.close();

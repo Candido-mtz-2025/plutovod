@@ -22,8 +22,6 @@ export class PlutoClient {
       referer: 'https://pluto.tv/',
       ...extra,
     };
-    const ip = this.env.FORWARDED_FOR_IP || this.cfg.forwardedForIp;
-    if (ip) h['x-forwarded-for'] = ip;
     return h;
   }
 
@@ -31,7 +29,7 @@ export class PlutoClient {
     const params = qs({
       appName: 'web', appVersion: '9.0.0-0', deviceVersion: '124.0.0', deviceModel: 'web',
       deviceMake: 'chrome', deviceType: 'web', clientID: randomUUID(), clientModelNumber: '1.0.0',
-      serverSideAds: 'false', drmCapabilities: 'widevine:L3', blockingMode: '',
+      serverSideAds: 'true', drmCapabilities: 'widevine:L3', blockingMode: '',
       notificationVersion: '1', appLaunchCount: '', lastAppLaunchDate: '',
     });
     const res = await fetchRetry(`${this.bootUrl}?${params}`, { headers: this.headers() });
@@ -39,14 +37,13 @@ export class PlutoClient {
     const d = await res.json();
     if (!d.sessionToken) throw new Error('boot sem sessionToken');
     const country = d.session?.countryCode || d.countryCode || null;
-    this.session = { token: d.sessionToken, country };
-    if (this.cfg.requireCountry && country && country !== this.cfg.country) {
+    if (this.cfg.requireCountry && country !== this.cfg.country) {
       throw new Error(
-        `A Pluto respondeu para o país "${country}", esperado "${this.cfg.country}". ` +
-          'Configure forwardedForIp com um IP brasileiro ou use um runner no Brasil.'
+        `A Pluto respondeu para o país "${country || 'desconhecido'}", esperado "${this.cfg.country}". ` +
+          'Não prossiga fora da região autorizada.'
       );
     }
-    if (!country) this.log.warn?.('Aviso: boot não informou o país; não foi possível confirmar BR.');
+    this.session = { token: d.sessionToken, country };
     return this.session;
   }
 

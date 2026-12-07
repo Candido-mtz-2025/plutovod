@@ -1,7 +1,6 @@
 {
   "country": "BR",
   "requireCountry": true,
-  "forwardedForIp": "",
   "includeSeries": false,
   "excludeCategories": [],
   "categoryPageSize": 100,

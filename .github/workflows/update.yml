@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   update:
-    # Se a Pluto ainda devolver "US", use um runner no Brasil: runs-on: self-hosted
+    # A execução deve respeitar a região real e a autorização do provedor.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -29,7 +29,6 @@ jobs:
       - name: Coletar catálogo e gerar M3U
         env:
           RESOLVER_BASE_URL: ${{ vars.RESOLVER_BASE_URL }}
-          FORWARDED_FOR_IP: ${{ secrets.FORWARDED_FOR_IP }}
         run: npm run build
 
       - name: Testar reprodução (amostra de links via Worker)

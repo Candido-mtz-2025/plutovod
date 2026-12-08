@@ -1,0 +1,44 @@
+name: Publicar Media Lite Worker
+on:
+  push:
+    branches: ["review/ads-region-20261207"]
+    paths: [".github/workflows/deploy-medialite-review.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: medialite-worker-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validar credenciais e conta de destino
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Configure CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID nos Secrets do repositorio."
+            exit 1
+          fi
+          curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!r.success||r.result?.subdomain!=="alancandido-2009"){console.error("Conta Cloudflare nao corresponde ao destino autorizado.");process.exit(1)}console.log("Conta Cloudflare de destino confirmada.")})'
+      - name: Testes isolados
+        run: npm test
+      - name: Publicar Worker separado
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: deploy --name medialite-plutovod
+      - name: Verificar endpoint de saude
+        run: |
+          curl --fail --silent --show-error --max-time 20 https://medialite-plutovod.alancandido-2009.workers.dev/health

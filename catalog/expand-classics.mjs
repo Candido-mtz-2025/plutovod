@@ -1,0 +1,34 @@
+import fs from 'node:fs/promises';
+const api='https://archive.org';
+const get=async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
+const safe=x=>String(x??'').replace(/[\r\n",]/g,' ').trim().slice(0,240);
+const arr=x=>Array.isArray(x)?x:x==null?[]:[x];
+const validLicense=x=>/^https?:\/\/(?:www\.)?creativecommons\.org\/(?:publicdomain\/(?:zero|mark)\/1\.0|licenses\/(?:by|by-sa|by-nc|by-nc-sa)\/[1-4]\.0)\/?(?:deed\.[a-z-]+)?$/i.test(String(x||''));
+const bad=/\b(episode|episódio|season|trailer|teaser|chapter|part|parte|compilation|commercial|vinheta|clip|dvdrip|restored|remastered|colorized|dublado)\b/i;
+const q='mediatype:movies AND collection:feature_films AND year:[1895 TO 1928] AND licenseurl:*creativecommons.org* -title:(episode* OR trailer* OR teaser* OR chapter OR part)';
+const s=new URLSearchParams({q,rows:'100',page:'1',output:'json'});for(const k of ['identifier','title','year','avg_rating','num_reviews'])s.append('fl[]',k);s.append('sort[]','downloads desc');
+const search=await get(api+'/advancedsearch.php?'+s);const docs=search.response?.docs||[];
+console.log('Candidatos do acervo:',docs.length,'total consultável:',search.response?.numFound);
+const accepted=[],reasons={};const reject=k=>{reasons[k]=(reasons[k]||0)+1};
+async function examine(x){try{
+ if(!/^[A-Za-z0-9._-]{1,120}$/.test(x.identifier||''))return reject('id');
+ const d=await get(api+'/metadata/'+encodeURIComponent(x.identifier)),m=d.metadata||{},title=safe(m.title),year=Number(m.year||x.year);
+ const license=arr(m.licenseurl).find(validLicense);
+ if(!license||!arr(m.collection).includes('feature_films')||!Number.isInteger(year)||year<1895||year>1928||!title||bad.test(title)||[true,'true','1'].includes(m.access_restricted_item)||[true,'true','1'].includes(m.hidden))return reject('curadoria');
+ const files=(d.files||[]).filter(f=>typeof f.name==='string'&&!f.private&&/\.mp4$/i.test(f.name)&&/h\.264|mpeg4|512kb|h264/i.test(f.format+' '+f.name)&&Number(f.size)>1e6&&!bad.test(f.name));
+ const rank=f=>(/512kb|360p|480p/i.test(f.name+' '+f.format)?0:1)*1e12+Number(f.size);
+ files.sort((a,b)=>rank(a)-rank(b));if(!files.length)return reject('MP4');
+ const f=files[0],url=api+'/download/'+encodeURIComponent(x.identifier)+'/'+f.name.split('/').map(encodeURIComponent).join('/');
+ const r=await fetch(url,{headers:{Range:'bytes=0-1023'},signal:AbortSignal.timeout(12000)});const type=r.headers.get('content-type')||'';await r.body?.cancel();if(r.status!==206||!/(video\/|application\/octet-stream)/i.test(type))return reject('HTTP Range');
+ const tags=arr(m.subject).join(' '),groups=[['Comédia',/comedy|com[eé]dia|slapstick/i],['Terror',/horror|terror/i],['Aventura',/adventure|aventura/i],['Faroeste',/western/i],['Drama',/drama/i],['Fantasia',/fantasy/i],['Romance',/romance/i],['Policial',/crime|detective|mystery/i],['Animação',/animation|cartoon/i]];
+ const genres=groups.filter(g=>g[1].test(tags)).map(g=>g[0]);const languages=arr(m.language).map(safe).filter(Boolean);
+ const n=Number(x.num_reviews),rating=Number(x.avg_rating);
+ accepted.push({id:x.identifier,title,year,genres,language:languages.join('; ')||'não informado',audioVerified:false,rating:Number.isFinite(rating)&&rating>0&&rating<=5&&n>0?Math.round(rating*20)/10:null,ratingSource:n>0?'Internet Archive (avaliações do item)':null,reviewCount:n>0?n:0,url,logo:api+'/services/img/'+encodeURIComponent(x.identifier),license,source:api+'/details/'+encodeURIComponent(x.identifier)});
+}catch{reject('rede ou metadata')}}
+const pending=[...docs];await Promise.all(Array.from({length:4},async()=>{while(pending.length)await examine(pending.shift())}));
+const seen=new Set(),entries=accepted.filter(x=>{const k=x.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')+x.year;if(seen.has(k))return false;seen.add(k);return true}).sort((a,b)=>a.title.localeCompare(b.title,'pt-BR'));
+const report={checked:docs.length,total:entries.length,reasons,entries};await fs.writeFile('catalog/classicos-report.json',JSON.stringify(report,null,2)+'\n');
+console.log(JSON.stringify({checked:report.checked,total:report.total,reasons}));if(!entries.length)throw Error('Nenhum item validado; preservar catálogo anterior');
+const lines=['#EXTM3U','#PLAYLIST:Media Lite - Clássicos'];
+for(const x of entries)lines.push('#EXTSIZE:medium','#EXTINF:-1 tvg-id="'+safe(x.id)+'" tvg-logo="'+x.logo+'" group-title="'+safe(x.genres[0]||'Clássicos')+'" content-type="video" year="'+x.year+'"'+(x.rating===null?'':' rating="'+x.rating+'"')+', '+x.title,x.url);
+await fs.writeFile('playlist/medialite-classicos.m3u',lines.join('\n')+'\n');

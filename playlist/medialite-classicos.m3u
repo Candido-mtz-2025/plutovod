@@ -1,0 +1,50 @@
+#EXTM3U
+#PLAYLIST:Media Lite - Clássicos
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="ARomanceOfTheRedwoods" tvg-logo="https://archive.org/services/img/ARomanceOfTheRedwoods" group-title="Faroeste" content-type="video" year="1917" rating="4", A Romance of the Redwoods
+https://archive.org/download/ARomanceOfTheRedwoods/ARomanceOfTheRedwoods_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="Afgrunden_1910" tvg-logo="https://archive.org/services/img/Afgrunden_1910" group-title="Drama" content-type="video" year="1910", Afgrunden / The Abyss
+https://archive.org/download/Afgrunden_1910/Afgrunden_1910.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="AmericanAristocracy" tvg-logo="https://archive.org/services/img/AmericanAristocracy" group-title="Comédia" content-type="video" year="1916" rating="8", American Aristocracy
+https://archive.org/download/AmericanAristocracy/AmericanAristocracy.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="SirArthurConanDoyleSpeaks_272" tvg-logo="https://archive.org/services/img/SirArthurConanDoyleSpeaks_272" group-title="Clássicos" content-type="video" year="1927" rating="9", Arthur Conan Doyle
+https://archive.org/download/SirArthurConanDoyleSpeaks_272/SirArthurConanDoyle_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="CarmenCBD" tvg-logo="https://archive.org/services/img/CarmenCBD" group-title="Romance" content-type="video" year="1915" rating="10", Carmen
+https://archive.org/download/CarmenCBD/Carmen.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="Cleopatra_1912" tvg-logo="https://archive.org/services/img/Cleopatra_1912" group-title="Clássicos" content-type="video" year="1912" rating="6.7", Cleopatra
+https://archive.org/download/Cleopatra_1912/Cleopatra.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="Home.Sweet.Home" tvg-logo="https://archive.org/services/img/Home.Sweet.Home" group-title="Drama" content-type="video" year="1914", Home  Sweet Home
+https://archive.org/download/Home.Sweet.Home/HomeSweetHome.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="LadyWindermeresFan" tvg-logo="https://archive.org/services/img/LadyWindermeresFan" group-title="Comédia" content-type="video" year="1925", Lady Windermere's Fan
+https://archive.org/download/LadyWindermeresFan/LadyWindermeresFan_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="LittleAnnieRooney_" tvg-logo="https://archive.org/services/img/LittleAnnieRooney_" group-title="Comédia" content-type="video" year="1925", Little Annie Rooney
+https://archive.org/download/LittleAnnieRooney_/LittleAnnieRooney_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="Manslaughter_1922" tvg-logo="https://archive.org/services/img/Manslaughter_1922" group-title="Drama" content-type="video" year="1922" rating="8", Manslaughter
+https://archive.org/download/Manslaughter_1922/Manslaughter_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="SandsofSacrifice" tvg-logo="https://archive.org/services/img/SandsofSacrifice" group-title="Romance" content-type="video" year="1921", Sands of Sacrifice
+https://archive.org/download/SandsofSacrifice/SandsofSacrifice.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="TerrorIsland" tvg-logo="https://archive.org/services/img/TerrorIsland" group-title="Drama" content-type="video" year="1920" rating="10", Terror Island
+https://archive.org/download/TerrorIsland/TerrorIsland.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="TheConqueringPower" tvg-logo="https://archive.org/services/img/TheConqueringPower" group-title="Drama" content-type="video" year="1921" rating="9", The Conquering Power
+https://archive.org/download/TheConqueringPower/TheConqueringPowerrexIngram1921RudolphValentinoAliceTerry.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="CountyFair_" tvg-logo="https://archive.org/services/img/CountyFair_" group-title="Drama" content-type="video" year="1920", The County Fair
+https://archive.org/download/CountyFair_/CountyFair_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="The_Nut" tvg-logo="https://archive.org/services/img/The_Nut" group-title="Comédia" content-type="video" year="1921", The Nut
+https://archive.org/download/The_Nut/The_Nut_512kb.mp4
+#EXTSIZE:medium
+#EXTINF:-1 tvg-id="TolableDavid" tvg-logo="https://archive.org/services/img/TolableDavid" group-title="Drama" content-type="video" year="1921" rating="10", Tol'able David
+https://archive.org/download/TolableDavid/TolableDavidhenryKing1921NoMusic.mp4

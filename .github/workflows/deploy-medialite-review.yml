@@ -42,3 +42,13 @@ jobs:
       - name: Verificar endpoint de saude
         run: |
           curl --fail --silent --show-error --max-time 20 https://medialite-plutovod.alancandido-2009.workers.dev/health
+      - name: Classificar regiao informada sem expor sessao
+        run: |
+          f=$(mktemp)
+          trap 'rm -f "$f"' EXIT
+          status=$(curl --silent --show-error --max-time 25 -o "$f" -w '%{http_code}' https://medialite-plutovod.alancandido-2009.workers.dev/play/6aac04ac291eac08d1836bda.m3u8)
+          echo "HTTP=$status"
+          if [ "$status" = "403" ]; then
+            grep -oE 'COUNTRY_(MISSING|INVALID|CONFLICT|NOT_BR)( [A-Z]{2})?' "$f" || true
+          elif grep -q '^#EXTM3U' "$f"; then echo 'MANIFEST_OK'
+          else echo 'ORIGIN_UNAVAILABLE'; fi

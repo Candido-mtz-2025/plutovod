@@ -45,7 +45,14 @@ async function boot(env, f) {
   if (!r.ok) throw new Error(`boot HTTP ${r.status}`);
   const d = await r.json();
   if (!d.sessionToken) throw new Error('boot sem sessionToken');
-  if ((d.session?.countryCode || d.countryCode) !== 'BR') throw new Error('Região Brasil não confirmada; reprodução indisponível.');
+  const reported = [d.session?.countryCode, d.countryCode].filter(v => v !== undefined && v !== null && v !== '');
+  const codes = reported.map(v => typeof v === 'string' && /^[A-Za-z]{2}$/.test(v.trim()) ? v.trim().toUpperCase() : 'INVALID');
+  if (!codes.length || codes.some(v => v !== 'BR')) {
+    const reason = !codes.length ? 'COUNTRY_MISSING' : codes.some(v => v === 'INVALID') ? 'COUNTRY_INVALID' : new Set(codes).size > 1 ? 'COUNTRY_CONFLICT' : 'COUNTRY_NOT_BR';
+    const e = new Error('Região Brasil não confirmada; reprodução indisponível.');
+    e.regionDiagnostic = { reason, country: codes.length === 1 && /^[A-Z]{2}$/.test(codes[0]) ? codes[0] : null };
+    throw e;
+  }
   return { token: d.sessionToken, params: d.stitcherParams || '', stitcher: d.servers?.stitcher || STITCHER };
 }
 
@@ -150,7 +157,8 @@ export async function handleRequest(request, env = {}, f = fetch) {
     if (!body.startsWith('#EXTM3U')) return text('Resposta da Pluto não é HLS\n', 502);
     return playlist(await compactPlaylist(rewrite, body, r.url || target, url.origin, env.HLS_REFS), request.method);
   } catch (e) {
-    return text(`Erro: ${e.message}\n`, 502);
+    if (e.regionDiagnostic) return text(`Região Brasil não confirmada. ${e.regionDiagnostic.reason}${e.regionDiagnostic.country ? ' ' + e.regionDiagnostic.country : ''}\n`, 403);
+    return text('Erro de comunicação com a origem.\n', 502);
   }
 }
 

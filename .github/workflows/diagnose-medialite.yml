@@ -1,0 +1,29 @@
+name: Diagnostico Media Lite
+on:
+  push:
+    branches: ["review/ads-region-20261207"]
+    paths: [".github/workflows/diagnose-medialite.yml"]
+permissions:
+  contents: read
+jobs:
+  diagnosis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Classificar resposta HTTP sem dados de sessao
+        run: |
+          set -eu
+          f=$(mktemp)
+          trap 'rm -f "$f"' EXIT
+          status=$(curl --silent --show-error --max-time 25 -o "$f" -w '%{http_code}' https://medialite-plutovod.alancandido-2009.workers.dev/play/6aac04ac291eac08d1836bda.m3u8)
+          echo "HTTP=$status"
+          if grep -q '^#EXTM3U' "$f"; then echo 'RESULTADO=manifesto HLS recebido'
+          elif grep -q 'Região Brasil não confirmada' "$f"; then echo 'RESULTADO=regiao Brasil nao confirmada pelo provedor'
+          elif grep -q 'boot HTTP' "$f"; then grep -oE 'boot HTTP [0-9]{3}' "$f" | head -1
+          elif grep -q 'boot sem sessionToken' "$f"; then echo 'RESULTADO=sessao nao fornecida'
+          elif grep -q 'Pluto respondeu HTTP' "$f"; then grep -oE 'Pluto respondeu HTTP [0-9]{3}' "$f" | head -1
+          elif grep -q 'Resposta da Pluto não é HLS' "$f"; then echo 'RESULTADO=origem nao retornou HLS'
+          elif grep -q 'Não foi possível salvar referências HLS' "$f"; then echo 'RESULTADO=falha ao armazenar referencias'
+          elif grep -q 'Limite de referências HLS' "$f"; then echo 'RESULTADO=limite de referencias'
+          else echo 'RESULTADO=erro nao classificado; corpo omitido'
+          fi

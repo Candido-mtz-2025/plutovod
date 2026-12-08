@@ -4,6 +4,9 @@
 //   (os manifestos da Pluto listam URLs relativas sem o token -> HTTP 401 direto no player);
 // - os segmentos de vídeo continuam saindo direto da CDN da Pluto.
 
+import { compactPlaylist, resolveCompactRef } from './short-refs.js';
+export { ShortPlaylistRefs } from './short-refs.js';
+
 const BOOT = 'https://boot.pluto.tv/v4/start';
 const VOD = 'https://service-vod.clusters.pluto.tv/v4/vod';
 const STITCHER = 'https://cfd-v4-service-stitcher-dash-use1-1.prd.pluto.tv';
@@ -76,11 +79,11 @@ function inherit(target, base) {
  * Reescreve URIs do manifesto: absolutas + parâmetros herdados.
  * Com `origin`, sub-playlists (.m3u8) passam pelo Worker em /hls?u=...; segmentos vão direto.
  */
-export function rewrite(manifest, baseUrl, { origin = null } = {}) {
+export function rewrite(manifest, baseUrl, { origin = null, mapPlaylist = null } = {}) {
   const base = new URL(baseUrl);
   const fix = (u) => {
     const t = inherit(new URL(u, base), base);
-    return origin && /\.m3u8$/i.test(t.pathname) ? `${origin}/hls?u=${b64e(t.href)}` : t.href;
+    return origin && /\.m3u8$/i.test(t.pathname) ? (mapPlaylist ? mapPlaylist(t.href) : `${origin}/hls?u=${b64e(t.href)}`) : t.href;
   };
   return manifest
     .split(/\r?\n/)
@@ -104,15 +107,24 @@ export async function handleRequest(request, env = {}, f = fetch) {
 
   try {
     // Playlists de variante/áudio/legendas, buscadas com o JWT anexado
-    if (url.pathname === '/hls') {
+    const compact = url.pathname.match(/^\/hls\/([0-9a-f]{64})\/(\d{1,3})\.m3u8$/);
+    if (url.pathname === '/hls' || compact) {
       let target;
-      try { target = new URL(b64d(url.searchParams.get('u') || '')); } catch { return text('parâmetro u inválido\n', 400); }
+      if (compact) {
+        if (!env.HLS_REFS) return text('Referência indisponível\n', 503);
+        const ref = await resolveCompactRef(env.HLS_REFS, compact[1], compact[2]);
+        if (!ref) return text('Referência expirada; abra o vídeo novamente\n', 410);
+        target = new URL(ref);
+      } else {
+        if (env.HLS_REFS) return text('Referência legada; abra o vídeo novamente\n', 410);
+        try { target = new URL(b64d(url.searchParams.get('u') || '')); } catch { return text('parâmetro u inválido\n', 400); }
+      }
       if (!/^https?:$/.test(target.protocol) || !hostAllowed(target.hostname, env)) return text('host não permitido\n', 403);
       const r = await f(target.href, { headers: baseHeaders(env) });
       if (!r.ok) return text(`Pluto respondeu HTTP ${r.status} na playlist\n`, r.status === 404 ? 404 : 502);
       const body = await r.text();
       if (!body.startsWith('#EXTM3U')) return text('Resposta da Pluto não é HLS\n', 502);
-      return playlist(rewrite(body, r.url || target.href, { origin: url.origin }), request.method);
+      return playlist(await compactPlaylist(rewrite, body, r.url || target.href, url.origin, env.HLS_REFS), request.method);
     }
 
     const m = url.pathname.match(/^\/(play|debug)\/([^/]+?)(?:\.m3u8)?$/);
@@ -136,7 +148,7 @@ export async function handleRequest(request, env = {}, f = fetch) {
     if (!r.ok) return text(`Pluto respondeu HTTP ${r.status} para ${id}\n`, r.status === 404 ? 404 : 502);
     const body = await r.text();
     if (!body.startsWith('#EXTM3U')) return text('Resposta da Pluto não é HLS\n', 502);
-    return playlist(rewrite(body, r.url || target, { origin: url.origin }), request.method);
+    return playlist(await compactPlaylist(rewrite, body, r.url || target, url.origin, env.HLS_REFS), request.method);
   } catch (e) {
     return text(`Erro: ${e.message}\n`, 502);
   }

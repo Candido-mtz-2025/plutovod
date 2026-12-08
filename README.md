@@ -75,3 +75,7 @@ https://SEU-WORKER/play/<id>.m3u8
 - Conteúdo geoblocado: só toca se a Pluto aceitar a origem como Brasil.
 - A sessão solicita anúncios do servidor (`serverSideAds=true`); não deve remover anúncios.
 - A API não documentada e a redistribuição de streams exigem autorização do provedor. Não publique nem exponha o Worker antes de verificar essa autorização e os controles de acesso.
+
+## Compatibilidade com reprodutores antigos (revisão não publicada)
+
+Com a binding HLS_REFS, as referências para sub-playlists HLS usam identificadores temporários curtos, não URLs codificadas em base64. Os parâmetros da origem permanecem intactos; nenhuma autorização de origem é alterada. Referências expiram em duas horas ou antes, se a origem invalidar a sessão. Os segmentos e anúncios não são removidos nem reescritos para burlar controles. A migração usa Durable Objects SQLite, inclusive no plano gratuito dentro das cotas. Testes exclusivamente com origens simuladas. Não publicar para conteúdo de terceiros sem autorização do provedor e revisão dos controles de acesso.

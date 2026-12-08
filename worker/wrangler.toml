@@ -5,3 +5,11 @@ compatibility_date = "2025-06-01"
 [vars]
 # "proxy" (padrão: devolve o manifesto) ou "redirect" (302 para o link longo)
 MODE = "proxy"
+
+[[durable_objects.bindings]]
+name = "HLS_REFS"
+class_name = "ShortPlaylistRefs"
+
+[[migrations]]
+tag = "v1-short-refs"
+new_sqlite_classes = ["ShortPlaylistRefs"]

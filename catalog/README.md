@@ -1,0 +1,2 @@
+# Media Lite – Filmes livres
+Fontes candidatas: bitinfinitus/public-domain-catalog e OnlineM3U/publicdomainm3u, complementadas por busca pública do Internet Archive. Publicação separada da branch main e do Worker. Apenas arquivos com indicação de licença aberta e MP4 que responde a HTTP Range. A licença declarada pela origem não garante direitos em todos os países. Idioma informado pela metadata, não verificação de áudio. Reprodução no iPad ainda precisa ser testada.

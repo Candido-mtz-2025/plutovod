@@ -139,3 +139,24 @@ replace_once('  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/
 replace_once('[results setObject:@"02" forKey:@"revision"];', '[results setObject:@"03" forKey:@"revision"];')
 p.write_text(s)
 print("FRAME_SELFTEST_OK")
+
+# Revision 04: separate sequence test, retain all previously validated endpoints.
+shutil.copyfile(Path(__file__).with_name("LabSequenceTest.m"), root/"Classes/LabSequenceTest.m")
+p=root/"Classes/AirPlayHTTPConnection.m"
+s=p.read_text()
+replace_once('extern NSDictionary *LabFrameSelfTest(void);', 'extern NSDictionary *LabFrameSelfTest(void);\nextern NSDictionary *LabSequenceSelfTest(void);')
+replace_once('if ([path isEqualToString:@"/lab/frame-test"])\n', 'if ([path isEqualToString:@"/lab/sequence-test"])\n            return YES;\n\n    if ([path isEqualToString:@"/lab/frame-test"])\n')
+replace_once('  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/frame-test"])', r'''
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/sequence-test"])
+  {
+    NSData *data = [NSPropertyListSerialization dataFromPropertyList:LabSequenceSelfTest()
+      format:NSPropertyListXMLFormat_v1_0 errorDescription:NULL];
+    HTTPDataResponse *res = [[HTTPDataResponse alloc] initWithData:data];
+    [res setHttpHeaderValue:@"text/x-apple-plist+xml" forKey:@"Content-Type"];
+    return [res autorelease];
+  }
+
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/frame-test"])''')
+replace_once('[results setObject:@"03" forKey:@"revision"];', '[results setObject:@"04" forKey:@"revision"];')
+p.write_text(s)
+print("SEQUENCE_SELFTEST_OK")

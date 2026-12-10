@@ -27,6 +27,8 @@
     dnssd_t *dns;
     LabLiveVideo *video;
     NSObject *videoLock;
+    NSObject *statsLock;
+    LabVideoStats snapshot;
     unsigned authGeneration;
     BOOL awaitingFrame;
     char keydir[1024];
@@ -70,6 +72,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 -(BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
     (void)app;(void)opts;
     videoLock=[[NSObject alloc] init];
+    statsLock=[[NSObject alloc] init];
     window=[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     controller=[[LabReceiverController alloc] init];
     controller.view.backgroundColor=[UIColor blackColor];
@@ -89,7 +92,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p",@"540p",@"720p",nil]];
     quality.frame=CGRectMake(12,134,window.bounds.size.width-24,40);
     quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-    quality.selectedSegmentIndex=2;
+    quality.selectedSegmentIndex=1;
     [controller.view addSubview:quality];
     window.rootViewController=controller;
     [window makeKeyAndVisible];
@@ -118,7 +121,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 -(void)consume:(video_decode_struct *)data {
     if(!data||data->is_h265||data->data_len<=0)return;
     @synchronized(videoLock) {
-        if(video&&!stopping) lab_live_push(video,data->data,(size_t)data->data_len);
+        if(video&&!stopping) {
+            lab_live_push(video,data->data,(size_t)data->data_len);
+            LabVideoStats st={0};lab_live_stats(video,&st);
+            @synchronized(statsLock){snapshot=st;}
+        }
     }
 }
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec {
@@ -126,6 +133,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     @synchronized(videoLock) {
         if(!video||stopping)return -1;
         lab_live_reset(video,w,h);
+        LabVideoStats st={0};lab_live_stats(video,&st);
+        @synchronized(statsLock){snapshot=st;}
     }
     return 0;
 }
@@ -133,12 +142,14 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     @synchronized(videoLock) {
         if(video&&!stopping){
             lab_live_reset(video,0,0);
+            LabVideoStats st={0};lab_live_stats(video,&st);
+            @synchronized(statsLock){snapshot=st;}
             unsigned generation=++authGeneration;
             dispatch_async(dispatch_get_main_queue(), ^{
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 10\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 11\nAguardando nova conexao.";
                     }
                 }
             });
@@ -155,6 +166,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(raop){[self stop];return;}
     if([UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
     status.text=@"Preparando receptor...";
+    @synchronized(statsLock){memset(&snapshot,0,sizeof(snapshot));}
     @synchronized(videoLock) { stopping=NO;video=lab_live_create(); }
     if(!video){status.text=@"VideoToolbox indisponivel";return;}
     @synchronized(videoLock) { authGeneration++; }
@@ -167,7 +179,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 10";
+    const char *name="AirView Lab 11";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -212,7 +224,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 10\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 11\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -222,7 +234,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
     if(now-lastStats>=1.0){
         LabVideoStats st={0};
-        @synchronized(videoLock) { if(video)lab_live_stats(video,&st); }
+        @synchronized(statsLock) { st=snapshot; }
         double dt=now-lastStats;
         if(st.decoded>lastFrames)awaitingFrame=NO;
         if(!awaitingFrame && st.width && st.height){

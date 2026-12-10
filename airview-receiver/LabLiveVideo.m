@@ -20,11 +20,13 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @interface LabLiveSurface : NSObject {
     UIImageView *view;
     UIImage *pending;
-    BOOL scheduled,closed,full;
+    NSTimer *presentTimer;
+    BOOL timerRequested,closed,full;
     unsigned presented,dropped;
     unsigned epoch;
 }
 -(void)submit:(UIImage *)image;
+-(void)presentTick:(NSTimer *)timer;
 -(void)clear;
 -(void)close;
 -(void)toggleFull:(UITapGestureRecognizer *)tap;
@@ -33,41 +35,53 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @implementation LabLiveSurface
 -(void)submit:(UIImage *)image {
     @synchronized(self) {
-        if(closed) return;
+        if(closed)return;
         if(pending)dropped++;
-        [pending release]; pending=[image retain];
-        if(scheduled) return;
-        scheduled=YES;
+        [pending release];pending=[image retain];
+        if(timerRequested)return;
+        timerRequested=YES;
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIImage *next=nil;
             @synchronized(self) {
-                scheduled=NO;
-                if(!closed) next=[pending retain];
-                [pending release]; pending=nil;
-            }
-            if(next && [UIApplication sharedApplication].applicationState==UIApplicationStateActive) {
-                UIWindow *w=[[UIApplication sharedApplication] keyWindow];
-                UIView *host=w.rootViewController.view;
-                if(host) {
-                    if(!view) {
-                        CGRect area=host.bounds; area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);
-                        view=[[UIImageView alloc] initWithFrame:area];
-                        view.backgroundColor=[UIColor blackColor];
-                        view.contentMode=UIViewContentModeScaleAspectFit;
-                        view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-                        view.userInteractionEnabled=YES;
-                        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleFull:)];
-                        [view addGestureRecognizer:tap];[tap release];
-                        [host addSubview:view];
-                        full=NO;
-                    }
-                    view.image=next;
-                    @synchronized(self){presented++;}
+                if(closed)return;
+                if(!presentTimer){
+                    presentTimer=[[NSTimer timerWithTimeInterval:1.0/30.0 target:self selector:@selector(presentTick:) userInfo:nil repeats:YES] retain];
+                    [[NSRunLoop mainRunLoop] addTimer:presentTimer forMode:NSRunLoopCommonModes];
                 }
             }
-            [next release];
         });
     }
+}
+-(void)presentTick:(NSTimer *)timer {
+    (void)timer;
+    UIImage *next=nil;
+    unsigned token;
+    @synchronized(self) {
+        if(closed)return;
+        token=epoch;next=pending;pending=nil; /* transfer ownership */
+    }
+    if(!next)return;
+    BOOL current;
+    @synchronized(self){current=!closed&&token==epoch;}
+    if(current && [UIApplication sharedApplication].applicationState==UIApplicationStateActive){
+        UIWindow *w=[[UIApplication sharedApplication] keyWindow];
+        UIView *host=w.rootViewController.view;
+        if(host){
+            if(!view){
+                CGRect area=host.bounds;area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);
+                view=[[UIImageView alloc] initWithFrame:area];
+                view.backgroundColor=[UIColor blackColor];
+                view.contentMode=UIViewContentModeScaleAspectFit;
+                view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+                view.userInteractionEnabled=YES;
+                UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleFull:)];
+                [view addGestureRecognizer:tap];[tap release];
+                [host addSubview:view];full=NO;
+            }
+            view.image=next;
+            @synchronized(self){presented++;}
+        }
+    }
+    [next release];
 }
 -(void)toggleFull:(UITapGestureRecognizer *)tap {
     (void)tap;
@@ -75,29 +89,34 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     full=!full;
     CGRect area=view.superview.bounds;
     if(!full){area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);}
+    /* Do not animate a large live texture or rebuild the decoder. */
+    BOOL animations=[UIView areAnimationsEnabled];
+    [UIView setAnimationsEnabled:NO];
     view.frame=area;
+    [UIView setAnimationsEnabled:animations];
 }
 -(void)counts:(LabVideoStats *)out {
     @synchronized(self){out->presented=presented;out->dropped=dropped;}
 }
 -(void)clear {
     @synchronized(self) {
-        [pending release]; pending=nil;
+        [pending release];pending=nil;
         unsigned token=++epoch;
         dispatch_async(dispatch_get_main_queue(), ^{
-            @synchronized(self) {
-                if(token==epoch) {
-                    [view removeFromSuperview]; [view release]; view=nil;
-                }
-            }
+            BOOL current;
+            @synchronized(self){current=token==epoch;}
+            if(current){[view removeFromSuperview];[view release];view=nil;}
         });
     }
 }
 -(void)close {
-    @synchronized(self) { closed=YES; }
+    @synchronized(self){closed=YES;}
     [self clear];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [presentTimer invalidate];[presentTimer release];presentTimer=nil;
+    });
 }
--(void)dealloc { [pending release]; [view release]; [super dealloc]; }
+-(void)dealloc { [pending release];[view release];[super dealloc]; }
 @end
 
 struct LabLiveVideo {

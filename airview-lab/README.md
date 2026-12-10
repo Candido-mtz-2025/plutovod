@@ -1,0 +1,2 @@
+# AirView — laboratório iOS 5.1.1
+Revisão isolada do código aberto nto/AirView, commit 388e8e6ea53841979530c36fb37d7eceab404dc6. O patch reduz recursos anunciados, fixa a porta 7000, corrige server-info e mantém a tela ativa. Não implementa AirPlay moderno nem autenticação ou espelhamento. A prova do linker usa código C mínimo, não um aplicativo instalável. A compilação completa exige SDK iOS compatível obtido legitimamente e verificação da assinatura e recursos originais. Não instalar o probe. Sem alteração do main, deploy, Worker ou iPad.

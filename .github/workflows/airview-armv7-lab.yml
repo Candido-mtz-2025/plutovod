@@ -1,0 +1,52 @@
+name: AirView ARMv7 - laboratorio
+on:
+  push:
+    branches: [airview-armv7-lab]
+    paths: ['airview-lab/**', '.github/workflows/airview-armv7-lab.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar fonte original e revisar patch
+        run: |
+          git clone https://github.com/nto/AirView.git upstream
+          git -C upstream checkout 388e8e6ea53841979530c36fb37d7eceab404dc6
+          python3 airview-lab/patch.py upstream
+          git -C upstream diff --check
+          git -C upstream diff > airview-source.patch
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang build-essential autoconf automake libtool uuid-dev libssl-dev
+      - name: Compilar linker ARMv7
+        run: |
+          git clone https://github.com/tpoechtrager/cctools-port.git cctools-src
+          git -C cctools-src checkout e79d784d667816e4b15a0abd78828f9abb0a0b99
+          cd cctools-src/cctools
+          CC=clang CXX=clang++ ./configure --target=arm-apple-darwin11 --prefix="$RUNNER_TEMP/cctools"
+          make -j2
+          make install
+      - name: Provar compilacao e link ARMv7 sem SDK
+        run: |
+          printf 'int probe(void) { return 42; }\n' > probe.c
+          clang -target armv7-apple-ios5.1 -c probe.c -o probe.o
+          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -dylib -undefined dynamic_lookup -o probe.dylib probe.o
+          file probe.o probe.dylib | tee architecture.txt
+          grep -q 'Mach-O.*arm' architecture.txt
+          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-otool" -l probe.dylib > load-commands.txt
+          grep -A4 LC_VERSION_MIN_IPHONEOS load-commands.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: airview-armv7-diagnostico
+          path: |
+            airview-source.patch
+            architecture.txt
+            load-commands.txt
+          if-no-files-found: warn

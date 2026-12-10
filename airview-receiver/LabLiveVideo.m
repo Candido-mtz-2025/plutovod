@@ -4,11 +4,41 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include "LabLiveVideo.h"
 #include "avc_bridge.h"
 
+static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
+static LabDiag diagnostic;
+void lab_diag_reset(void) {
+    pthread_mutex_lock(&diagnosticMutex);memset(&diagnostic,0,sizeof(diagnostic));
+    diagnostic.stage=LAB_IDLE;pthread_mutex_unlock(&diagnosticMutex);
+}
+void lab_diag_snapshot(LabDiag *out) {
+    pthread_mutex_lock(&diagnosticMutex);*out=diagnostic;pthread_mutex_unlock(&diagnosticMutex);
+}
+void lab_diag_event(LabDiagEvent e,int result) {
+    pthread_mutex_lock(&diagnosticMutex);
+    switch(e){
+        case LAB_RX: diagnostic.rx++;break;
+        case LAB_RETURN: diagnostic.returned++;diagnostic.lastResult=result;diagnostic.stage=LAB_IDLE;break;
+        case LAB_PRESENT: diagnostic.presented++;break;
+        case LAB_IMAGE: diagnostic.images++;break;
+        case LAB_KEYWAIT: diagnostic.keywait++;break;
+        case LAB_NODIMS: diagnostic.nodims++;break;
+        case LAB_RESET: diagnostic.resets++;diagnostic.stage=e;break;
+        case LAB_FLUSH: diagnostic.flushes++;diagnostic.stage=e;break;
+        case LAB_PAUSE: diagnostic.pauses++;break;
+        case LAB_RESUME: diagnostic.resumes++;break;
+        case LAB_EMPTY: diagnostic.empty++;break;
+        case LAB_BAD: diagnostic.bad++;diagnostic.lastResult=result;break;
+        case LAB_DIM: diagnostic.dimensions++;break;
+        default: diagnostic.stage=e;break;
+    }
+    pthread_mutex_unlock(&diagnosticMutex);
+}
 typedef void (*OutputCB)(void *,CFDictionaryRef,OSStatus,UInt32,CVBufferRef);
 typedef struct { OutputCB callback; void *context; } OutputRecord;
 typedef OSStatus (*CreateFn)(CFAllocatorRef,CMFormatDescriptionRef,CFTypeRef,CFDictionaryRef,OutputRecord *,CFTypeRef *);
@@ -78,6 +108,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
                 [host addSubview:view];full=NO;
             }
             view.image=next;
+            lab_diag_event(LAB_PRESENT,0);
             @synchronized(self){presented++;}
         }
     }
@@ -191,6 +222,7 @@ LabLiveVideo *lab_live_create(void) {
 void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     if(!v)return;
     if(w&&h&&w==v->width&&h==v->height)return;
+    lab_diag_event(LAB_RESET,0);
     ResetSession(v);
     memset(&v->config,0,sizeof(v->config));
     v->width=w;v->height=h;
@@ -199,6 +231,7 @@ void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
 }
 void lab_live_flush(LabLiveVideo *v) {
     if(!v)return;
+    lab_diag_event(LAB_FLUSH,0);
     ResetSession(v); /* retain dimensions and cached SPS/PPS until next IDR */
     [v->surface clear];
 }
@@ -222,37 +255,41 @@ static int SetupSession(LabLiveVideo *v) {
     v->waitingIDR=0;return 0;
 }
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
-    if(!v||!v->width||!v->height||v->width>1280||v->height>1280||v->width*v->height>1280*720)return -1;
+    if(!v||!v->width||!v->height||v->width>1280||v->height>1280||v->width*v->height>1280*720){lab_diag_event(LAB_NODIMS,0);return -1;}
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
     lab_avc_packet p;
+    lab_diag_event(LAB_CONVERT,0);
     int result=lab_avc_convert(&v->config,annexb,length,v->sampleBytes,LAB_AVC_MAX_PACKET+65536,&p);
     if(result) goto done;
-    if(p.config_changed)ResetSession(v);
-    if(!p.has_vcl || (v->waitingIDR&&!p.keyframe))goto done;
-    if(!v->session && SetupSession(v)){result=-2;goto failed;}
+    if(p.config_changed){lab_diag_event(LAB_RESET,0);ResetSession(v);}
+    if(!p.has_vcl){lab_diag_event(LAB_EMPTY,0);goto done;}
+    if(v->waitingIDR&&!p.keyframe){lab_diag_event(LAB_KEYWAIT,0);goto done;}
+    if(!v->session){lab_diag_event(LAB_SETUP,0);if(SetupSession(v)){result=-2;goto failed;}}
     CMBlockBufferRef block=NULL;CMSampleBufferRef sample=NULL;
     size_t n=p.sample_len;
     OSStatus status=CMBlockBufferCreateWithMemoryBlock(NULL,v->sampleBytes,n,kCFAllocatorNull,NULL,0,n,0,&block);
     if(!status)status=CMSampleBufferCreate(NULL,block,true,NULL,NULL,v->fmt,1,0,NULL,1,&n,&sample);
     if(!status){
         v->callbackStatus=0;
+        lab_diag_event(LAB_DECODE,0);
         status=v->decode(v->session,sample,0,(CFDictionaryRef)[NSDictionary dictionary],0);
-        if(!status)status=v->wait(v->session);
+        if(!status){lab_diag_event(LAB_WAIT,0);status=v->wait(v->session);}
     }
     if(sample)CFRelease(sample);
     if(block)CFRelease(block);
     if(status||v->callbackStatus){result=-3;goto failed;}
     if(v->pixel) {
+        lab_diag_event(LAB_COPY,0);
         UIImage *im=ImageFromPixel(v->pixel);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im){v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im];}
+        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im];}
         else v->errors++;
-    }
+    } else lab_diag_event(LAB_EMPTY,0);
     goto done;
 failed:
     ResetSession(v);
 done:
-    if(result && result!=LAB_AVC_NO_CONFIG)v->errors++;
+    if(result){lab_diag_event(LAB_BAD,result);if(result!=LAB_AVC_NO_CONFIG)v->errors++;}
     [pool drain];return result;
 }
 void lab_live_destroy(LabLiveVideo *v) {

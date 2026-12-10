@@ -11,5 +11,17 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length);
 typedef struct { unsigned width,height,decoded,presented,dropped,errors; } LabVideoStats;
 void lab_live_flush(LabLiveVideo *v);
 void lab_live_stats(LabLiveVideo *v,LabVideoStats *out);
+/* Single receiver diagnostic counters, independent of decoder locks. */
+typedef enum { LAB_RX, LAB_RETURN, LAB_CONVERT, LAB_SETUP, LAB_DECODE,
+    LAB_WAIT, LAB_COPY, LAB_IDLE, LAB_RESET, LAB_FLUSH, LAB_KEYWAIT,
+    LAB_NODIMS, LAB_PAUSE, LAB_RESUME, LAB_PRESENT, LAB_IMAGE, LAB_EMPTY,
+    LAB_BAD, LAB_DIM } LabDiagEvent;
+typedef struct {
+    unsigned rx,returned,presented,images,keywait,nodims,resets,flushes,pauses,resumes,empty,bad,dimensions;
+    int stage,lastResult;
+} LabDiag;
+void lab_diag_event(LabDiagEvent e,int result);
+void lab_diag_snapshot(LabDiag *out);
+void lab_diag_reset(void);
 void lab_live_destroy(LabLiveVideo *v);
 #endif

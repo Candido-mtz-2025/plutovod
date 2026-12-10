@@ -38,6 +38,14 @@ void lab_diag_event(LabDiagEvent e,int result) {
         case LAB_EMPTY: diagnostic.empty++;break;
         case LAB_BAD: diagnostic.bad++;diagnostic.lastResult=result;break;
         case LAB_DIM: diagnostic.dimensions++;break;
+        case LAB_FEEDBACK: diagnostic.feedback++;break;
+        case LAB_TIMEOUT: diagnostic.timeouts++;break;
+        case LAB_RENEW: diagnostic.renewals++;break;
+        case LAB_TEARDOWN: diagnostic.teardowns++;break;
+        case LAB_CLOSED: diagnostic.closed++;break;
+        case LAB_TCPEND: diagnostic.tcpends++;break;
+        case LAB_VIDEORESET: diagnostic.videoResets++;diagnostic.resetType=result;break;
+        case LAB_CONNRESET: diagnostic.connResets++;diagnostic.connReason=result;break;
         default: diagnostic.stage=e;break;
     }
     pthread_mutex_unlock(&diagnosticMutex);

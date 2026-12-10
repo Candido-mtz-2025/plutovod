@@ -57,7 +57,7 @@ static int dimensions_cb(void *ctx,video_codec_t codec,unsigned short ws,unsigne
     return [(Receiver *)ctx dimensions:w height:h codec:codec];
 }
 static void reset_cb(void *ctx,reset_type_t type) {
-    (void)type;[(Receiver *)ctx reset];
+    lab_diag_event(LAB_VIDEORESET,(int)type);[(Receiver *)ctx reset];
 }
 static void flush_cb(void *ctx) { [(Receiver *)ctx flushVideo]; }
 static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
@@ -67,7 +67,17 @@ static double silent_volume_cb(void *ctx) { (void)ctx; return -144.0; }
 static void noop_cb(void *ctx) { (void)ctx; }
 static void pause_cb(void *ctx){(void)ctx;lab_diag_event(LAB_PAUSE,0);}
 static void resume_cb(void *ctx){(void)ctx;lab_diag_event(LAB_RESUME,0);}
-static void conn_reset_cb(void *ctx,int reason) { (void)reason; [(Receiver *)ctx reset]; }
+static void conn_reset_cb(void *ctx,int reason) { lab_diag_event(LAB_CONNRESET,reason); [(Receiver *)ctx reset]; }
+static void feedback_cb(void *ctx){(void)ctx;lab_diag_event(LAB_FEEDBACK,0);}
+/* Never persist raw upstream logs: they may contain private session data. */
+static void receiver_log(void *ctx,int level,const char *msg) {
+    (void)ctx;(void)level;if(!msg)return;
+    if(strstr(msg,"LAB_CONTROL_RENEWED_BY_VIDEO"))lab_diag_event(LAB_RENEW,0);
+    else if(strstr(msg,"httpd closing dead connection"))lab_diag_event(LAB_TIMEOUT,0);
+    else if(strstr(msg,"TEARDOWN request,"))lab_diag_event(LAB_TEARDOWN,0);
+    else if(strstr(msg,"Connection closed on socket"))lab_diag_event(LAB_CLOSED,0);
+    else if(strstr(msg,"raop_rtp_mirror exiting TCP thread"))lab_diag_event(LAB_TCPEND,0);
+}
 static void hls_play_disabled(void *ctx,const char *url,float pos) { (void)ctx;(void)url;(void)pos; }
 static void hls_float_disabled(void *ctx,float value) { (void)ctx;(void)value; }
 static void hls_info_disabled(void *ctx,playback_info_t *info) { (void)ctx;if(info){memset(info,0,sizeof(*info));info->duration=-1.0;} }
@@ -157,7 +167,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 13\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 14\nAguardando nova conexao.";
                     }
                 }
             });
@@ -190,7 +200,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 13";
+    const char *name="AirView Lab 14";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -202,7 +212,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
     cb.passwd=password_cb;cb.display_pin=pin_cb;
     cb.audio_set_client_volume=silent_volume_cb;
-    cb.conn_feedback=noop_cb;cb.video_pause=pause_cb;cb.video_resume=resume_cb;
+    cb.conn_feedback=feedback_cb;cb.video_pause=pause_cb;cb.video_resume=resume_cb;
     cb.conn_reset=conn_reset_cb;
     cb.on_video_play=hls_play_disabled;cb.on_video_scrub=hls_float_disabled;
     cb.on_video_rate=hls_float_disabled;cb.on_video_stop=noop_cb;
@@ -217,7 +227,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         free(raop);raop=NULL;[self stop];status.text=@"Falha na criptografia/inicializacao";return;
     }
     chmod(keyfile,0600);
-    raop_set_log_level(raop,0);
+    raop_set_log_callback(raop,receiver_log,NULL);
+    raop_set_log_level(raop,7);
     int widths[]={854,960,1280}, heights[]={480,540,720};
     NSInteger q=quality.selectedSegmentIndex;
     if(q<0||q>2)q=2;
@@ -235,7 +246,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 13\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 14\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -260,8 +271,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
             if(size>=0 && size<262144){
-                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u\n",
-                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight);
+                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d\n",
+                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason);
                 fflush(diagnosticLog);
             }
         }

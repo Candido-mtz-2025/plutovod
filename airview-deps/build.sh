@@ -26,7 +26,7 @@ my %targets = (
     },
 );
 EOF
-  CC="$work/arm-clang" AR=llvm-ar RANLIB=llvm-ranlib perl Configure lab-ios-armv7 no-asm no-shared no-tests no-apps no-module no-dso no-async no-engine --prefix="$work/prefix"
+  CC="$work/arm-clang" AR=llvm-ar RANLIB=llvm-ranlib perl Configure lab-ios-armv7 no-asm no-shared no-tests no-apps no-module no-dso no-async no-engine -DBROKEN_CLANG_ATOMICS --prefix="$work/prefix"
   make -j2 build_generated
   make -j2 libcrypto.a
   cp libcrypto.a "$out/"

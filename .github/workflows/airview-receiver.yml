@@ -58,6 +58,17 @@ jobs:
           "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -o receiver-output/receiver-probe "$sdk/usr/lib/crt1.3.1.o" receiver-output/probe.o receiver-output/libreceiver.a crypto/libcrypto.a plist/libplist.a -lSystem 2>&1 | tee receiver-output/link.log
           file receiver-output/receiver-probe
           echo "RECEIVER_LINK_OK; no listener started or tested"
+      - name: Link integrado do receptor com VideoToolbox e UIKit
+        shell: bash
+        run: |
+          sdk="$PWD/legacy-sdks/iPhoneOS5.1.sdk"
+          flags=(-target armv7-apple-ios5.1 -isysroot "$sdk" -fno-stack-protector -Iairview-port -Iairview-receiver -Iuxplay/lib)
+          clang "${flags[@]}" -std=c99 -c airview-port/avc_bridge.c -o receiver-output/avc.o
+          clang "${flags[@]}" -fblocks -fno-objc-arc -c airview-receiver/LabLiveVideo.m -o receiver-output/live.o
+          clang "${flags[@]}" -fblocks -fno-objc-arc -c airview-receiver/integration.m -o receiver-output/integration.o
+          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -o receiver-output/integration-probe "$sdk/usr/lib/crt1.3.1.o" receiver-output/integration.o receiver-output/live.o receiver-output/avc.o receiver-output/libreceiver.a crypto/libcrypto.a plist/libplist.a -framework Foundation -framework UIKit -framework CoreGraphics -framework CoreMedia -framework CoreVideo -lSystem -lobjc 2>&1 | tee receiver-output/integration.log
+          file receiver-output/integration-probe | tee receiver-output/integration.txt
+          echo "INTEGRATION_LINK_OK; no runtime or AirPlay connection tested"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

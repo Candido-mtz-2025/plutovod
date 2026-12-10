@@ -50,6 +50,11 @@ void lab_diag_event(LabDiagEvent e,int result) {
         case LAB_AUDIO_PACKET: diagnostic.audioPackets++;diagnostic.audioCodec=(unsigned)result;break;
         case LAB_AUDIO_FORMAT: diagnostic.audioFormats++;diagnostic.audioCodec=(unsigned)result;break;
         case LAB_AUDIO_FLUSH: diagnostic.audioFlushes++;break;
+        case LAB_SETUP_VIDEO: diagnostic.setupVideo++;break;
+        case LAB_SETUP_AUDIO: diagnostic.setupAudio++;break;
+        case LAB_SETUP_UNKNOWN: diagnostic.setupUnknown++;break;
+        case LAB_NTP_FAIL: diagnostic.ntpFail++;break;
+        case LAB_NTP_UPDATE: diagnostic.ntpUpdate++;break;
         case LAB_FEEDBACK: diagnostic.feedback++;break;
         case LAB_TIMEOUT: diagnostic.timeouts++;break;
         case LAB_RENEW: diagnostic.renewals++;break;

@@ -87,6 +87,11 @@ static void receiver_log(void *ctx,int level,const char *msg) {
     }
     else if(strstr(msg,"Connection closed on socket"))lab_diag_event(LAB_CLOSED,0);
     else if(strstr(msg,"raop_rtp_mirror exiting TCP thread"))lab_diag_event(LAB_TCPEND,0);
+    else if(strstr(msg,"Mirroring initialized successfully"))lab_diag_event(LAB_SETUP_VIDEO,0);
+    else if(strstr(msg,"RAOP initialized success"))lab_diag_event(LAB_SETUP_AUDIO,0);
+    else if(strstr(msg,"SETUP tries to setup stream of unknown type"))lab_diag_event(LAB_SETUP_UNKNOWN,0);
+    else if(strstr(msg,"raop_ntp received timeout")||strstr(msg,"raop_ntp error sending request"))lab_diag_event(LAB_NTP_FAIL,0);
+    else if(strstr(msg,"current client NTP offset (secs)"))lab_diag_event(LAB_NTP_UPDATE,0);
 }
 static void hls_play_disabled(void *ctx,const char *url,float pos) { (void)ctx;(void)url;(void)pos; }
 static void hls_float_disabled(void *ctx,float value) { (void)ctx;(void)value; }
@@ -186,7 +191,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 16\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 17\nAguardando nova conexao.";
                     }
                 }
             });
@@ -219,14 +224,16 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 16";
+    const char *name="AirView Lab 17";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
     for(int i=0;i<64;i++)dnssd_set_airplay_features(dns,i,0);
     /* Audio transport is required for long-lived mirroring on iOS clients.
        See UxPlay issue #303. Audio is received but not rendered yet. */
-    int features[]={7,9,12,14,22,30};
+    /* Match upstream audio transport and format capability indicators.
+       Keep HLS, HEVC, buffered audio, PTP and other unimplemented modes off. */
+    int features[]={7,9,11,12,14,18,19,20,21,22,30};
     for(unsigned i=0;i<sizeof(features)/sizeof(features[0]);i++)dnssd_set_airplay_features(dns,features[i],1);
     raop_callbacks_t cb;memset(&cb,0,sizeof(cb));
     cb.cls=self;cb.audio_process=audio_cb;cb.video_process=video_cb;
@@ -270,7 +277,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 16\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 17\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -295,8 +302,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
             if(size>=0 && size<262144){
-                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u\n",
-                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes);
+                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u\n",
+                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate);
                 fflush(diagnosticLog);
             }
         }

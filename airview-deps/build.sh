@@ -27,6 +27,7 @@ my %targets = (
 );
 EOF
   CC="$work/arm-clang" AR=llvm-ar RANLIB=llvm-ranlib perl Configure lab-ios-armv7 no-asm no-shared no-tests no-apps no-module no-dso no-async no-engine --prefix="$work/prefix"
+  make -j2 build_generated
   make -j2 libcrypto.a
   cp libcrypto.a "$out/"
   llvm-ar t libcrypto.a > "$out/archive-members.txt"
@@ -39,7 +40,7 @@ plist)
   test "$(git rev-parse HEAD)" = 72480212cd8ec0ab8d0b5064df52c146cac603b4
   mkdir "$work/objects"
   for f in src/*.c libcnary/*.c; do
-    "$work/arm-clang" -std=gnu99 -O2 -D__LITTLE_ENDIAN__=1 -DHAVE_ATTRIBUTE_CONSTRUCTOR=1 -DHAVE_TM_TM_GMTOFF=1 -DHAVE_TM_TM_ZONE=1 -DPACKAGE_VERSION='"2.3.0"' -Iinclude -Ilibcnary/include -Isrc -Wno-error=implicit-function-declaration -c "$f" -o "$work/objects/$(basename "$f" .c).o"
+    "$work/arm-clang" -std=gnu99 -O2 -D__LITTLE_ENDIAN__=1 -DHAVE_STRNDUP=1 -DHAVE_ATTRIBUTE_CONSTRUCTOR=1 -DHAVE_TM_TM_GMTOFF=1 -DHAVE_TM_TM_ZONE=1 -DPACKAGE_VERSION='"2.3.0"' -Iinclude -Ilibcnary/include -Isrc -Wno-error=implicit-function-declaration -c "$f" -o "$work/objects/$(basename "$f" .c).o"
   done
   llvm-ar rcs "$out/libplist.a" "$work"/objects/*.o
   llvm-ar t "$out/libplist.a" > "$out/archive-members.txt"

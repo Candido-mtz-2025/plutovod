@@ -15,16 +15,19 @@ void lab_live_stats(LabLiveVideo *v,LabVideoStats *out);
 typedef enum { LAB_RX, LAB_RETURN, LAB_CONVERT, LAB_SETUP, LAB_DECODE,
     LAB_WAIT, LAB_COPY, LAB_IDLE, LAB_RESET, LAB_FLUSH, LAB_KEYWAIT,
     LAB_NODIMS, LAB_PAUSE, LAB_RESUME, LAB_PRESENT, LAB_IMAGE, LAB_EMPTY,
-    LAB_BAD, LAB_DIM, LAB_FEEDBACK, LAB_TIMEOUT, LAB_RENEW, LAB_TEARDOWN, LAB_CLOSED, LAB_TCPEND, LAB_VIDEORESET, LAB_CONNRESET } LabDiagEvent;
+    LAB_BAD, LAB_DIM, LAB_FEEDBACK, LAB_TIMEOUT, LAB_RENEW, LAB_TEARDOWN, LAB_CLOSED, LAB_TCPEND, LAB_VIDEORESET, LAB_CONNRESET, LAB_COPY_SKIP } LabDiagEvent;
 typedef struct {
     unsigned rx,returned,presented,images,keywait,nodims,resets,flushes,pauses,resumes,empty,bad,dimensions;
     unsigned spsWidth,spsHeight;
     unsigned feedback,timeouts,renewals,teardowns,closed,tcpends,videoResets,connResets;
-    int resetType,connReason;
+    unsigned skippedCopies,teardownAudio,teardownVideo;
+    int resetType,connReason,lagMs,lagValid,workMs,peakWorkMs;
     int stage,lastResult;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);
+void lab_diag_work(int elapsedMs,int lagMs,int valid);
+void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps);
 void lab_diag_snapshot(LabDiag *out);
 void lab_diag_reset(void);
 void lab_live_destroy(LabLiveVideo *v);

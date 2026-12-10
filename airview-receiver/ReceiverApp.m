@@ -74,7 +74,10 @@ static void receiver_log(void *ctx,int level,const char *msg) {
     (void)ctx;(void)level;if(!msg)return;
     if(strstr(msg,"LAB_CONTROL_RENEWED_BY_VIDEO"))lab_diag_event(LAB_RENEW,0);
     else if(strstr(msg,"httpd closing dead connection"))lab_diag_event(LAB_TIMEOUT,0);
-    else if(strstr(msg,"TEARDOWN request,"))lab_diag_event(LAB_TEARDOWN,0);
+    else if(strstr(msg,"TEARDOWN request,")){
+        int flags=(strstr(msg,"96=1")?1:0)|(strstr(msg,"110=1")?2:0);
+        lab_diag_event(LAB_TEARDOWN,flags);
+    }
     else if(strstr(msg,"Connection closed on socket"))lab_diag_event(LAB_CLOSED,0);
     else if(strstr(msg,"raop_rtp_mirror exiting TCP thread"))lab_diag_event(LAB_TCPEND,0);
 }
@@ -103,10 +106,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
     [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:toggle];
-    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p",@"540p",@"720p",nil]];
+    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 20",@"540p / 24",@"720p / 30",nil]];
     quality.frame=CGRectMake(12,134,window.bounds.size.width-24,40);
     quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-    quality.selectedSegmentIndex=1;
+    quality.selectedSegmentIndex=0;
     [controller.view addSubview:quality];
     window.rootViewController=controller;
     [window makeKeyAndVisible];
@@ -136,6 +139,12 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!data||data->is_h265||data->data_len<=0)return;
     lab_diag_event(LAB_RX,0);
     int result=-99;
+    uint64_t start=get_local_time();
+    int lag=0,valid=0;
+    if(data->ntp_time_local){
+        double diff=((double)start-(double)data->ntp_time_local)/1000000.0;
+        if(diff>-60000&&diff<60000){lag=(int)diff;valid=1;}
+    }
     @synchronized(videoLock) {
         if(video&&!stopping) {
             result=lab_live_push(video,data->data,(size_t)data->data_len);
@@ -143,6 +152,9 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             @synchronized(statsLock){snapshot=st;}
         }
     }
+    uint64_t end=get_local_time();
+    int work=(end>=start&&end-start<60000000000ULL)?(int)((end-start)/1000000ULL):0;
+    lab_diag_work(work,lag,valid);
     lab_diag_event(LAB_RETURN,result);
 }
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec {
@@ -167,7 +179,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 14\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 15\nAguardando nova conexao.";
                     }
                 }
             });
@@ -200,7 +212,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 14";
+    const char *name="AirView Lab 15";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -231,9 +243,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     raop_set_log_level(raop,7);
     int widths[]={854,960,1280}, heights[]={480,540,720};
     NSInteger q=quality.selectedSegmentIndex;
-    if(q<0||q>2)q=2;
+    if(q<0||q>2)q=0;
+    const unsigned fps[]={20,24,30};
+    lab_live_set_presentation_limit(video,fps[q]);
     raop_set_plist(raop,"width",widths[q]);raop_set_plist(raop,"height",heights[q]);
-    raop_set_plist(raop,"refreshRate",30);raop_set_plist(raop,"maxFPS",30);
+    raop_set_plist(raop,"refreshRate",60);raop_set_plist(raop,"maxFPS",fps[q]);
     raop_set_plist(raop,"hls",0);
     raop_set_dnssd(raop,dns);
     unsigned short port=0;
@@ -246,7 +260,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 14\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 15\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -260,7 +274,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         double dt=now-lastStats;
         if(st.decoded>lastFrames)awaitingFrame=NO;
         LabDiag d={0};lab_diag_snapshot(&d);
-        unsigned rx=d.rx-lastDiag.rx,dec=d.images-lastDiag.images,shown=d.presented-lastDiag.presented;
+        unsigned rx=d.rx-lastDiag.rx,dec=(d.images+d.skippedCopies)-(lastDiag.images+lastDiag.skippedCopies),shown=d.presented-lastDiag.presented;
         const char *stage="idle";
         switch(d.stage){case LAB_CONVERT:stage="convert";break;case LAB_SETUP:stage="setup";break;case LAB_DECODE:stage="decode";break;case LAB_WAIT:stage="wait";break;case LAB_COPY:stage="copy";break;case LAB_RESET:stage="reset";break;case LAB_FLUSH:stage="flush";break;default:break;}
         if(!awaitingFrame && st.width && st.height){
@@ -271,8 +285,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
             if(size>=0 && size<262144){
-                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d\n",
-                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason);
+                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u\n",
+                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo);
                 fflush(diagnosticLog);
             }
         }

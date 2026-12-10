@@ -5,6 +5,7 @@
 #import <CoreVideo/CoreVideo.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <mach/mach_time.h>
 #include <stdlib.h>
 #include <string.h>
 #include "LabLiveVideo.h"
@@ -22,6 +23,13 @@ void lab_diag_snapshot(LabDiag *out) {
 void lab_diag_format(unsigned w,unsigned h) {
     pthread_mutex_lock(&diagnosticMutex);diagnostic.spsWidth=w;diagnostic.spsHeight=h;pthread_mutex_unlock(&diagnosticMutex);
 }
+void lab_diag_work(int elapsedMs,int lagMs,int valid) {
+    pthread_mutex_lock(&diagnosticMutex);
+    diagnostic.workMs=elapsedMs;
+    if(elapsedMs>diagnostic.peakWorkMs)diagnostic.peakWorkMs=elapsedMs;
+    diagnostic.lagMs=lagMs;diagnostic.lagValid=valid;
+    pthread_mutex_unlock(&diagnosticMutex);
+}
 void lab_diag_event(LabDiagEvent e,int result) {
     pthread_mutex_lock(&diagnosticMutex);
     switch(e){
@@ -38,10 +46,11 @@ void lab_diag_event(LabDiagEvent e,int result) {
         case LAB_EMPTY: diagnostic.empty++;break;
         case LAB_BAD: diagnostic.bad++;diagnostic.lastResult=result;break;
         case LAB_DIM: diagnostic.dimensions++;break;
+        case LAB_COPY_SKIP: diagnostic.skippedCopies++;break;
         case LAB_FEEDBACK: diagnostic.feedback++;break;
         case LAB_TIMEOUT: diagnostic.timeouts++;break;
         case LAB_RENEW: diagnostic.renewals++;break;
-        case LAB_TEARDOWN: diagnostic.teardowns++;break;
+        case LAB_TEARDOWN: diagnostic.teardowns++;diagnostic.teardownAudio+=(result&1)!=0;diagnostic.teardownVideo+=(result&2)!=0;break;
         case LAB_CLOSED: diagnostic.closed++;break;
         case LAB_TCPEND: diagnostic.tcpends++;break;
         case LAB_VIDEORESET: diagnostic.videoResets++;diagnostic.resetType=result;break;
@@ -169,6 +178,9 @@ struct LabLiveVideo {
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
     uint64_t sessionFrames;
+    uint64_t lastCopyTick;
+    unsigned presentationFPS;
+    mach_timebase_info_data_t timebase;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
     CreateFn create; DecodeFn decode; WaitFn wait; InvalidateFn invalidate; FormatFn format;
@@ -211,7 +223,7 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;v->sessionFrames=0;
+    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=0;
 }
 LabLiveVideo *lab_live_create(void) {
     LabLiveVideo *v=calloc(1,sizeof(*v));
@@ -230,7 +242,12 @@ LabLiveVideo *lab_live_create(void) {
     if(!v->sampleBytes){free(v);return NULL;}
     v->surface=[[LabLiveSurface alloc] init];
     v->waitingIDR=1;
+    v->presentationFPS=20;
+    mach_timebase_info(&v->timebase);
     return v;
+}
+void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
+    if(v&&fps>=10&&fps<=30)v->presentationFPS=fps;
 }
 void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     if(!v)return;
@@ -306,6 +323,19 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     if(block)CFRelease(block);
     if(status||v->callbackStatus){result=-3;goto failed;}
     if(v->pixel) {
+        /* Decode every reference picture. On large images, avoid copying
+           BGRA frames faster than the presentation budget. */
+        uint64_t now=mach_absolute_time();
+        unsigned limit=v->presentationFPS;
+        if(v->configWidth*v->configHeight>500000 && limit>20)limit=20;
+        if(v->lastCopyTick&&v->timebase.denom&&limit){
+            double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
+            if(elapsed<1000000000.0/limit*0.85){
+                CVPixelBufferRelease(v->pixel);v->pixel=NULL;
+                v->decoded++;lab_diag_event(LAB_COPY_SKIP,0);goto done;
+            }
+        }
+        v->lastCopyTick=now;
         lab_diag_event(LAB_COPY,0);
         UIImage *im=ImageFromPixel(v->pixel);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;

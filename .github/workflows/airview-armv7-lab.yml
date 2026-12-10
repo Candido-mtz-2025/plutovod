@@ -53,6 +53,21 @@ jobs:
       - name: Compilar AirView experimental
         run: |
           bash airview-lab/build.sh "$PWD/upstream" "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" "$PWD/airview-build"
+      - name: Preparar executavel experimental para assinatura local
+        run: |
+          mkdir -p airview-package
+          cp airview-build/AirView airview-package/AirView
+          cp upstream/LICENSE airview-package/LICENSE
+          cp airview-build/report.txt airview-package/build-report.txt
+          cd airview-package
+          sha256sum AirView > SHA256SUMS
+          file AirView
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-armv7-unsigned-experimental
+          path: airview-package/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:

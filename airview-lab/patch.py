@@ -35,3 +35,12 @@ s=s[:start]+'''  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"
       format:NSPropertyListXMLFormat_v1_0 errorDescription:NULL];'''+s[stop+len(anchor):]
 p.write_text(s)
 print("PATCH_OK")
+
+# Linux filesystems are case sensitive; normalize the legacy framework spelling.
+for p in root.rglob("*"):
+    if p.suffix in (".h", ".m", ".pch") and p.is_file():
+        s = p.read_text(encoding="utf-8", errors="surrogateescape")
+        updated = s.replace("<UiKit/", "<UIKit/").replace("<UIkit/", "<UIKit/")
+        if updated != s:
+            p.write_text(updated, encoding="utf-8", errors="surrogateescape")
+print("FRAMEWORK_CASE_OK")

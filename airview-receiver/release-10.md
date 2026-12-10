@@ -1,0 +1,2 @@
+# 0.10 experimental
+Prevent old FPS counters from replacing a new PIN or reconnect status; reset visible dimensions on disconnect; clear stale surface on flush and wait for outstanding decoder work before invalidation. No automatic reconnection claim; sender must reconnect. PIN unchanged. Physical validation pending. Audio probe compiled successfully in run 48472904517; audio remains disabled.

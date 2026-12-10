@@ -28,6 +28,7 @@
     LabLiveVideo *video;
     NSObject *videoLock;
     unsigned authGeneration;
+    BOOL awaitingFrame;
     char keydir[1024];
     BOOL stopping;
 }
@@ -106,8 +107,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     @synchronized(videoLock) { generation=authGeneration; }
     dispatch_async(dispatch_get_main_queue(), ^{
         @synchronized(videoLock) {
-            if(!stopping && generation==authGeneration)
+            if(!stopping && generation==authGeneration) {
+                awaitingFrame=YES;
                 status.text=[NSString stringWithFormat:@"Codigo AirPlay: %@\nDigite no iPhone. Somente video H.264.",code];
+            }
         }
     });
     [code release];
@@ -128,7 +131,18 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 }
 -(void)reset {
     @synchronized(videoLock) {
-        if(video&&!stopping)lab_live_reset(video,0,0);
+        if(video&&!stopping){
+            lab_live_reset(video,0,0);
+            unsigned generation=++authGeneration;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                @synchronized(videoLock){
+                    if(!stopping && generation==authGeneration){
+                        awaitingFrame=YES;
+                        status.text=@"AirView Lab 10\nAguardando nova conexao.";
+                    }
+                }
+            });
+        }
     }
 }
 -(void)flushVideo {
@@ -153,7 +167,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 09";
+    const char *name="AirView Lab 10";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -196,8 +210,9 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     }
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     quality.enabled=NO;
+    awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 09\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 10\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -209,9 +224,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         LabVideoStats st={0};
         @synchronized(videoLock) { if(video)lab_live_stats(video,&st); }
         double dt=now-lastStats;
-        if(st.decoded>0){
+        if(st.decoded>lastFrames)awaitingFrame=NO;
+        if(!awaitingFrame && st.width && st.height){
             double fps=(st.presented>=lastPresented)?(st.presented-lastPresented)/dt:0;
-            status.text=[NSString stringWithFormat:@"%u x %u  |  %.1f FPS exibidos\nToque no video para tela cheia / voltar. Erros: %u",st.width,st.height,fps,st.errors];
+            status.text=[NSString stringWithFormat:@"%u x %u  |  %.1f FPS enviados a tela\nToque no video para tela cheia / voltar. Erros: %u",st.width,st.height,fps,st.errors];
         }
         lastFrames=st.decoded;lastPresented=st.presented;lastStats=now;
     }

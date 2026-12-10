@@ -143,6 +143,7 @@ static UIImage *ImageFromPixel(CVPixelBufferRef p) {
 }
 static void ResetSession(LabLiveVideo *v) {
     if(v->session) {
+        v->wait(v->session);
         v->invalidate(v->session); CFRelease(v->session); v->session=NULL;
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
@@ -174,11 +175,13 @@ void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     ResetSession(v);
     memset(&v->config,0,sizeof(v->config));
     v->width=w;v->height=h;
+    v->pixelWidth=0;v->pixelHeight=0;
     [v->surface clear];
 }
 void lab_live_flush(LabLiveVideo *v) {
     if(!v)return;
     ResetSession(v); /* retain dimensions and cached SPS/PPS until next IDR */
+    [v->surface clear];
 }
 void lab_live_stats(LabLiveVideo *v,LabVideoStats *out) {
     if(!v||!out)return;

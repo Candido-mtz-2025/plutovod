@@ -1,0 +1,66 @@
+name: AirView - nucleo receptor ARMv7
+on:
+  push:
+    branches: [airview-armv7-lab]
+    paths: ['airview-receiver/**', '.github/workflows/airview-receiver.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  core:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48456500879
+          name: armv7-crypto-report
+          path: crypto
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48456500879
+          name: armv7-plist-report
+          path: plist
+      - name: Ferramentas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang llvm build-essential autoconf automake libtool uuid-dev libssl-dev
+      - name: SDK e fonte fixada
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/EachAndOther/Legacy-iOS-SDKs.git legacy-sdks
+          git -C legacy-sdks sparse-checkout init --cone
+          git -C legacy-sdks sparse-checkout set iPhoneOS5.1.sdk
+          git -C legacy-sdks checkout f188cd4e635c290c8a041ce857981c3d1baebdc9
+          git clone --no-checkout https://github.com/FDH2/UxPlay.git uxplay
+          git -C uxplay checkout --detach 248d3c270addc999dca151b765c7ba4868627d46
+      - name: Compilar nucleo sem GStreamer
+        run: |
+          mkdir -p receiver-output
+          bash airview-receiver/build.sh "$PWD/uxplay" "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$PWD/crypto" "$PWD/plist" "$PWD/receiver-output" 2>&1 | tee receiver-output/compile.log
+      - name: Linker iOS
+        run: |
+          git clone https://github.com/tpoechtrager/cctools-port.git cctools-src
+          git -C cctools-src checkout e79d784d667816e4b15a0abd78828f9abb0a0b99
+          cd cctools-src/cctools
+          CC=clang CXX=clang++ ./configure --target=arm-apple-darwin11 --prefix="$RUNNER_TEMP/cctools"
+          make -j2
+          make install
+      - name: Link offline do receptor
+        run: |
+          sdk="$PWD/legacy-sdks/iPhoneOS5.1.sdk"
+          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -o receiver-output/receiver-probe "$sdk/usr/lib/crt1.3.1.o" receiver-output/probe.o receiver-output/libreceiver.a crypto/libcrypto.a plist/libplist.a -lSystem 2>&1 | tee receiver-output/link.log
+          file receiver-output/receiver-probe
+          echo "RECEIVER_LINK_OK; no listener started or tested"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receiver-core-compile-report
+          path: |
+            receiver-output/*.log
+            receiver-output/*.txt
+          retention-days: 7

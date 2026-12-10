@@ -1,0 +1,40 @@
+name: AirView - portabilidade do receptor
+on:
+  push:
+    branches: [airview-armv7-lab]
+    paths: ['airview-port/**', '.github/workflows/airview-port.yml']
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar conversor de unidades H264
+        run: |
+          clang -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -g airview-port/avc_bridge.c airview-port/test_avc_bridge.c -o /tmp/test-avc
+          /tmp/test-avc
+      - name: Obter SDK legado
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/EachAndOther/Legacy-iOS-SDKs.git legacy-sdks
+          git -C legacy-sdks sparse-checkout init --cone
+          git -C legacy-sdks sparse-checkout set iPhoneOS5.1.sdk
+          git -C legacy-sdks checkout f188cd4e635c290c8a041ce857981c3d1baebdc9
+      - name: Compilar conversor para iOS 5 ARMv7
+        run: |
+          clang -target armv7-apple-ios5.1 -isysroot "$PWD/legacy-sdks/iPhoneOS5.1.sdk" -std=c99 -Wall -Wextra -Werror -c airview-port/avc_bridge.c -o /tmp/avc_bridge.o
+          file /tmp/avc_bridge.o
+          file /tmp/avc_bridge.o | grep 'Mach-O armv7'
+      - name: Inventario de dependencias do nucleo UxPlay
+        run: |
+          git clone --depth 1 https://github.com/FDH2/UxPlay.git uxplay
+          git -C uxplay fetch --depth 1 origin 248d3c270addc999dca151b765c7ba4868627d46
+          git -C uxplay checkout --detach 248d3c270addc999dca151b765c7ba4868627d46
+          python3 airview-port/inventory.py uxplay legacy-sdks/iPhoneOS5.1.sdk | tee port-report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-port-report
+          path: port-report.txt

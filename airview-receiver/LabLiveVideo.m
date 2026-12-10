@@ -23,6 +23,18 @@ void lab_diag_snapshot(LabDiag *out) {
 void lab_diag_format(unsigned w,unsigned h) {
     pthread_mutex_lock(&diagnosticMutex);diagnostic.spsWidth=w;diagnostic.spsHeight=h;pthread_mutex_unlock(&diagnosticMutex);
 }
+static void lab_diag_sps(unsigned w,unsigned h,int result,int tooLarge) {
+    pthread_mutex_lock(&diagnosticMutex);
+    diagnostic.attemptedWidth=w;diagnostic.attemptedHeight=h;diagnostic.spsResult=result;
+    if(result)diagnostic.rejectedSps++;
+    else if(tooLarge)diagnostic.rejectedSize++;
+    pthread_mutex_unlock(&diagnosticMutex);
+}
+static void lab_diag_vt(int status,int callback) {
+    pthread_mutex_lock(&diagnosticMutex);
+    diagnostic.vtFailures++;diagnostic.vtStatus=status;diagnostic.vtCallbackStatus=callback;
+    pthread_mutex_unlock(&diagnosticMutex);
+}
 void lab_diag_work(int elapsedMs,int lagMs,int valid) {
     pthread_mutex_lock(&diagnosticMutex);
     diagnostic.workMs=elapsedMs;
@@ -55,6 +67,10 @@ void lab_diag_event(LabDiagEvent e,int result) {
         case LAB_SETUP_UNKNOWN: diagnostic.setupUnknown++;break;
         case LAB_NTP_FAIL: diagnostic.ntpFail++;break;
         case LAB_NTP_UPDATE: diagnostic.ntpUpdate++;break;
+        case LAB_AUDIO_UDP: diagnostic.audioUdp++;break;
+        case LAB_AUDIO_SYNC: diagnostic.audioSync++;break;
+        case LAB_AUDIO_SOCKET_FAIL: diagnostic.audioSocketFail++;break;
+        case LAB_AUDIO_MARKER: diagnostic.audioMarkers++;break;
         case LAB_FEEDBACK: diagnostic.feedback++;break;
         case LAB_TIMEOUT: diagnostic.timeouts++;break;
         case LAB_RENEW: diagnostic.renewals++;break;
@@ -283,13 +299,15 @@ void lab_live_stats(LabLiveVideo *v,LabVideoStats *out) {
 static int SetupSession(LabLiveVideo *v) {
     uint8_t avcc[2*LAB_AVC_MAX_CONFIG+16];size_t n=0;
     if(lab_avc_make_config(&v->config,avcc,sizeof(avcc),&n))return -1;
-    if(v->format(NULL,kCMVideoCodecType_H264,v->configWidth,v->configHeight,0x61766343,avcc,n,NULL,&v->fmt)||!v->fmt)return -1;
+    OSStatus status=v->format(NULL,kCMVideoCodecType_H264,v->configWidth,v->configHeight,0x61766343,avcc,n,NULL,&v->fmt);
+    if(status||!v->fmt){lab_diag_vt(status?status:-10001,0);return -1;}
     NSDictionary *attrs=[NSDictionary dictionaryWithObjectsAndKeys:
        [NSNumber numberWithUnsignedInt:kCVPixelFormatType_32BGRA],(NSString *)kCVPixelBufferPixelFormatTypeKey,
        [NSNumber numberWithUnsignedInt:v->configWidth],(NSString *)kCVPixelBufferWidthKey,
        [NSNumber numberWithUnsignedInt:v->configHeight],(NSString *)kCVPixelBufferHeightKey,nil];
     OutputRecord cb={Output,v};
-    if(v->create(NULL,v->fmt,NULL,(CFDictionaryRef)attrs,&cb,&v->session)||!v->session)return -1;
+    status=v->create(NULL,v->fmt,NULL,(CFDictionaryRef)attrs,&cb,&v->session);
+    if(status||!v->session){lab_diag_vt(status?status:-10002,0);return -1;}
     v->waitingIDR=0;return 0;
 }
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
@@ -302,8 +320,11 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     if(p.config_changed||!v->configWidth||!v->configHeight){
         unsigned sw=0,sh=0;
         if(p.config_changed&&v->session){lab_diag_event(LAB_RESET,0);ResetSession(v);}
-        if(lab_avc_dimensions(&v->config,&sw,&sh)||!sw||!sh||sw>1280||sh>1280||sw*sh>1280*720){
-            v->configWidth=0;v->configHeight=0;result=LAB_AVC_NO_CONFIG;goto done;
+        int parsed=lab_avc_dimensions(&v->config,&sw,&sh);
+        int tooLarge=!sw||!sh||sw>1280||sh>1280||(uint64_t)sw*sh>1280*720;
+        lab_diag_sps(sw,sh,parsed,tooLarge);
+        if(parsed||tooLarge){
+            v->configWidth=0;v->configHeight=0;result=parsed?-11:-12;goto done;
         }
         v->configWidth=sw;v->configHeight=sh;
         lab_diag_format(sw,sh);
@@ -315,8 +336,8 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     size_t n=p.sample_len;
     OSStatus status=CMBlockBufferCreateWithMemoryBlock(NULL,v->sampleBytes,n,kCFAllocatorNull,NULL,0,n,0,&block);
     if(!status)status=CMSampleBufferCreate(NULL,block,true,NULL,NULL,v->fmt,1,0,NULL,1,&n,&sample);
+    v->callbackStatus=0;
     if(!status){
-        v->callbackStatus=0;
         lab_diag_event(LAB_DECODE,0);
         /* Legacy timing dictionary used by the on-device sequence fixture. */
         double t=(double)v->sessionFrames++/30.0;
@@ -329,7 +350,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     }
     if(sample)CFRelease(sample);
     if(block)CFRelease(block);
-    if(status||v->callbackStatus){result=-3;goto failed;}
+    if(status||v->callbackStatus){lab_diag_vt(status,v->callbackStatus);result=-13;goto failed;}
     if(v->pixel) {
         /* Decode every reference picture. On large images, avoid copying
            BGRA frames faster than the presentation budget. */

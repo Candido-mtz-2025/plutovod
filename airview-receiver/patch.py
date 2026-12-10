@@ -108,3 +108,16 @@ edit_once("raop.c","    httpd_cbs.conn_destroy = &conn_destroy;","    httpd_cbs.
 edit_once("raop.c","    logger_log(raop->logger, LOGGER_DEBUG, \"Destroying connection\");","    int owned_mirror = conn->raop_rtp_mirror != NULL;\n    logger_log(raop->logger, LOGGER_DEBUG, \"Destroying connection\");")
 edit_once("raop.c","    if (raop->callbacks.video_flush) {\n        raop->callbacks.video_flush(raop->callbacks.cls);\n    }","    if (owned_mirror && raop->callbacks.video_flush) {\n        raop->callbacks.video_flush(raop->callbacks.cls);\n    }")
 print("ACTIVE_MIRROR_CONTROL_TIMEOUT_PATCH_OK")
+
+
+# Numeric diagnostics only, no raw packets. Preserve the signed return
+# value when examining a recv error through the upstream unsigned packetlen.
+edit_once("raop_rtp.c","            if (packetlen < 12)  {",'''            if ((int)packetlen < 0) continue;
+            if (packetlen >= 12)
+                logger_log(raop_rtp->logger, LOGGER_DEBUG, "LAB_AUDIO_UDP");
+            if (packetlen < 12)  {''')
+edit_once("raop_rtp.c","            } else if (type_c == 0x54 && packetlen >= 20) {",'''            } else if (type_c == 0x54 && packetlen >= 20) {
+                logger_log(raop_rtp->logger, LOGGER_DEBUG, "LAB_AUDIO_SYNC");''')
+edit_once("raop_rtp.c","                    if (payload_size == 4 && memcmp(payload, no_data_marker, 4) == 0) {",'''                    if (payload_size == 4 && memcmp(payload, no_data_marker, 4) == 0) {
+                        logger_log(raop_rtp->logger, LOGGER_DEBUG, "LAB_AUDIO_MARKER");''')
+print("AUDIO_TRANSPORT_DIAGNOSTICS_OK")

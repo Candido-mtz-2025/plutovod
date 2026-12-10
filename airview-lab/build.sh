@@ -24,7 +24,7 @@ for f in "${files[@]}"; do
   fi
 done
 if (( failed )); then exit 1; fi
-"$linker" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -framework Foundation -framework UIKit -framework CoreGraphics -framework MediaPlayer -framework CFNetwork -framework Security -framework CoreFoundation -lSystem -lobjc -o "$out/AirView" "${objs[@]}"
+"$linker" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -framework Foundation -framework UIKit -framework CoreGraphics -framework MediaPlayer -framework CFNetwork -framework Security -framework CoreFoundation -lSystem -lobjc -o "$out/AirView" "$sdk/usr/lib/crt1.3.1.o" "${objs[@]}"
 file "$out/AirView"
 "${linker%-ld}-otool" -l "$out/AirView" | grep -A4 LC_VERSION_MIN_IPHONEOS
 "${linker%-ld}-otool" -L "$out/AirView"

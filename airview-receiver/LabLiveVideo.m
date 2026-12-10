@@ -20,17 +20,21 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @interface LabLiveSurface : NSObject {
     UIImageView *view;
     UIImage *pending;
-    BOOL scheduled,closed;
+    BOOL scheduled,closed,full;
+    unsigned presented,dropped;
     unsigned epoch;
 }
 -(void)submit:(UIImage *)image;
 -(void)clear;
 -(void)close;
+-(void)toggleFull:(UITapGestureRecognizer *)tap;
+-(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
 -(void)submit:(UIImage *)image {
     @synchronized(self) {
         if(closed) return;
+        if(pending)dropped++;
         [pending release]; pending=[image retain];
         if(scheduled) return;
         scheduled=YES;
@@ -43,22 +47,38 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
             }
             if(next && [UIApplication sharedApplication].applicationState==UIApplicationStateActive) {
                 UIWindow *w=[[UIApplication sharedApplication] keyWindow];
-                if(w) {
+                UIView *host=w.rootViewController.view;
+                if(host) {
                     if(!view) {
-                        CGRect area=w.bounds; area.origin.y+=150;area.size.height=MAX(0,area.size.height-150);
+                        CGRect area=host.bounds; area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);
                         view=[[UIImageView alloc] initWithFrame:area];
                         view.backgroundColor=[UIColor blackColor];
                         view.contentMode=UIViewContentModeScaleAspectFit;
                         view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-                        view.userInteractionEnabled=NO;
-                        [w addSubview:view];
+                        view.userInteractionEnabled=YES;
+                        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleFull:)];
+                        [view addGestureRecognizer:tap];[tap release];
+                        [host addSubview:view];
+                        full=NO;
                     }
                     view.image=next;
+                    @synchronized(self){presented++;}
                 }
             }
             [next release];
         });
     }
+}
+-(void)toggleFull:(UITapGestureRecognizer *)tap {
+    (void)tap;
+    if(!view.superview)return;
+    full=!full;
+    CGRect area=view.superview.bounds;
+    if(!full){area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);}
+    view.frame=area;
+}
+-(void)counts:(LabVideoStats *)out {
+    @synchronized(self){out->presented=presented;out->dropped=dropped;}
 }
 -(void)clear {
     @synchronized(self) {
@@ -84,6 +104,7 @@ struct LabLiveVideo {
     lab_avc_config config;
     uint8_t *sampleBytes;
     unsigned width,height;
+    unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
@@ -149,10 +170,22 @@ LabLiveVideo *lab_live_create(void) {
 }
 void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     if(!v)return;
+    if(w&&h&&w==v->width&&h==v->height)return;
     ResetSession(v);
     memset(&v->config,0,sizeof(v->config));
     v->width=w;v->height=h;
     [v->surface clear];
+}
+void lab_live_flush(LabLiveVideo *v) {
+    if(!v)return;
+    ResetSession(v); /* retain dimensions and cached SPS/PPS until next IDR */
+}
+void lab_live_stats(LabLiveVideo *v,LabVideoStats *out) {
+    if(!v||!out)return;
+    memset(out,0,sizeof(*out));
+    out->width=v->pixelWidth;out->height=v->pixelHeight;
+    out->decoded=v->decoded;out->errors=v->errors;
+    [v->surface counts:out];
 }
 static int SetupSession(LabLiveVideo *v) {
     uint8_t avcc[2*LAB_AVC_MAX_CONFIG+16];size_t n=0;
@@ -190,12 +223,14 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     if(v->pixel) {
         UIImage *im=ImageFromPixel(v->pixel);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im)[v->surface submit:im];
+        if(im){v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im];}
+        else v->errors++;
     }
     goto done;
 failed:
     ResetSession(v);
 done:
+    if(result && result!=LAB_AVC_NO_CONFIG)v->errors++;
     [pool drain];return result;
 }
 void lab_live_destroy(LabLiveVideo *v) {

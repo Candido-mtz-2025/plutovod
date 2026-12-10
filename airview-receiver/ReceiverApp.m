@@ -9,11 +9,19 @@
 #include "raop.h"
 #include "LabLiveVideo.h"
 
+@interface LabReceiverController : UIViewController
+@end
+@implementation LabReceiverController
+-(BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)o { (void)o;return YES; }
+@end
 @interface Receiver : NSObject <UIApplicationDelegate> {
     UIWindow *window;
     UIViewController *controller;
     UILabel *status;
     UIButton *toggle;
+    UISegmentedControl *quality;
+    NSUInteger lastFrames,lastPresented;
+    CFAbsoluteTime lastStats;
     NSTimer *timer;
     raop_t *raop;
     dnssd_t *dns;
@@ -29,6 +37,7 @@
 -(void)consume:(video_decode_struct *)data;
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec;
 -(void)reset;
+-(void)flushVideo;
 -(const char *)password:(int *)len;
 -(void)displayCode:(const char *)pin;
 @end
@@ -45,7 +54,7 @@ static int dimensions_cb(void *ctx,video_codec_t codec,unsigned short ws,unsigne
 static void reset_cb(void *ctx,reset_type_t type) {
     (void)type;[(Receiver *)ctx reset];
 }
-static void flush_cb(void *ctx) { [(Receiver *)ctx reset]; }
+static void flush_cb(void *ctx) { [(Receiver *)ctx flushVideo]; }
 static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
 static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
 /* UxPlay calls these even when audio rendering is disabled. */
@@ -61,7 +70,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     (void)app;(void)opts;
     videoLock=[[NSObject alloc] init];
     window=[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
-    controller=[[UIViewController alloc] init];
+    controller=[[LabReceiverController alloc] init];
     controller.view.backgroundColor=[UIColor blackColor];
     status=[[UILabel alloc] initWithFrame:CGRectMake(12,12,window.bounds.size.width-24,65)];
     status.autoresizingMask=UIViewAutoresizingFlexibleWidth;
@@ -76,6 +85,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
     [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:toggle];
+    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p",@"540p",@"720p",nil]];
+    quality.frame=CGRectMake(12,134,window.bounds.size.width-24,40);
+    quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    quality.selectedSegmentIndex=2;
+    [controller.view addSubview:quality];
     window.rootViewController=controller;
     [window makeKeyAndVisible];
     return YES;
@@ -117,6 +131,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         if(video&&!stopping)lab_live_reset(video,0,0);
     }
 }
+-(void)flushVideo {
+    @synchronized(videoLock) {
+        if(video&&!stopping) lab_live_flush(video);
+    }
+}
 -(void)toggle:(id)sender {
     (void)sender;
     if(raop){[self stop];return;}
@@ -134,7 +153,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 08";
+    const char *name="AirView Lab 09";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -162,7 +181,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     }
     chmod(keyfile,0600);
     raop_set_log_level(raop,0);
-    raop_set_plist(raop,"width",1280);raop_set_plist(raop,"height",720);
+    int widths[]={854,960,1280}, heights[]={480,540,720};
+    NSInteger q=quality.selectedSegmentIndex;
+    if(q<0||q>2)q=2;
+    raop_set_plist(raop,"width",widths[q]);raop_set_plist(raop,"height",heights[q]);
     raop_set_plist(raop,"refreshRate",30);raop_set_plist(raop,"maxFPS",30);
     raop_set_plist(raop,"hls",0);
     raop_set_dnssd(raop,dns);
@@ -173,13 +195,26 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
     }
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
-    status.text=@"AirView Lab 08\nSelecione no iPhone para gerar o codigo." ;
+    quality.enabled=NO;
+    lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
+    status.text=@"AirView Lab 09\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
 -(void)tick:(NSTimer *)t {
     (void)t;
     if(!dns)return;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if(now-lastStats>=1.0){
+        LabVideoStats st={0};
+        @synchronized(videoLock) { if(video)lab_live_stats(video,&st); }
+        double dt=now-lastStats;
+        if(st.decoded>0){
+            double fps=(st.presented>=lastPresented)?(st.presented-lastPresented)/dt:0;
+            status.text=[NSString stringWithFormat:@"%u x %u  |  %.1f FPS exibidos\nToque no video para tela cheia / voltar. Erros: %u",st.width,st.height,fps,st.errors];
+        }
+        lastFrames=st.decoded;lastPresented=st.presented;lastStats=now;
+    }
     for(int service=0;service<=1;service++){
         int fd=dnssd_get_service_fd(dns,service);
         if(fd<0||fd>=FD_SETSIZE)continue;
@@ -203,6 +238,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];keydir[0]=0;
     }
     [UIApplication sharedApplication].idleTimerDisabled=NO;
+    quality.enabled=YES;
     status.text=@"Receptor parado";
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
 }

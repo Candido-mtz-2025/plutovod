@@ -1,4 +1,5 @@
 #include "avc_bridge.h"
+#include "../airview-receiver/LabLiveVideo.h"
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
@@ -40,6 +41,20 @@ int main(void) {
     }
     memset(&c,0,sizeof c);c.sps_len=LAB_AVC_MAX_CONFIG;memset(c.sps,0xff,sizeof c.sps);c.sps[0]=0x67;
     assert(lab_avc_dimensions(&c,&w,&h)!=0);
+    assert(lab_live_size_allowed(332,720));
+    assert(lab_live_size_allowed(1280,720));
+    assert(lab_live_size_allowed(1282,720));
+    assert(lab_live_size_allowed(720,1282));
+    assert(lab_live_size_allowed(1296,720));
+    assert(lab_live_size_allowed(720,1296));
+    assert(lab_live_size_allowed(960,960));
+    assert(!lab_live_size_allowed(1297,720));
+    assert(!lab_live_size_allowed(1282,721));
+    assert(!lab_live_size_allowed(1280,721));
+    assert(!lab_live_size_allowed(1920,1080));
+    assert(!lab_live_size_allowed(0,720));
+    assert(!lab_live_size_allowed((size_t)-1,720));
+    puts("VIDEO_SIZE_LIMIT_TESTS_OK");
     puts("SPS_DIMENSIONS_TESTS_OK");
     puts("AVC_BRIDGE_TESTS_OK");
 }

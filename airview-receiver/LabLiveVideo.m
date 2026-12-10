@@ -226,7 +226,7 @@ static UIImage *ImageFromPixel(CVPixelBufferRef p) {
     size_t w=CVPixelBufferGetWidth(p),h=CVPixelBufferGetHeight(p),stride=CVPixelBufferGetBytesPerRow(p);
     void *base=CVPixelBufferGetBaseAddress(p);
     CFDataRef data=NULL;
-    if(base && w && h && w<=1280 && h<=1280 && w*h<=1280*720 && stride>=4*w && stride<=8192)
+    if(base && lab_live_size_allowed(w,h) && stride>=4*w && stride<=8192)
         data=CFDataCreate(NULL,base,stride*h);
     CVPixelBufferUnlockBaseAddress(p,kCVPixelBufferLock_ReadOnly);
     if(!data) return nil;
@@ -311,7 +311,7 @@ static int SetupSession(LabLiveVideo *v) {
     v->waitingIDR=0;return 0;
 }
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
-    if(!v||!v->width||!v->height||v->width>1280||v->height>1280||v->width*v->height>1280*720){lab_diag_event(LAB_NODIMS,0);return -1;}
+    if(!v||!lab_live_size_allowed(v->width,v->height)){lab_diag_event(LAB_NODIMS,0);return -1;}
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
     lab_avc_packet p;
     lab_diag_event(LAB_CONVERT,0);
@@ -321,7 +321,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         unsigned sw=0,sh=0;
         if(p.config_changed&&v->session){lab_diag_event(LAB_RESET,0);ResetSession(v);}
         int parsed=lab_avc_dimensions(&v->config,&sw,&sh);
-        int tooLarge=!sw||!sh||sw>1280||sh>1280||(uint64_t)sw*sh>1280*720;
+        int tooLarge=!lab_live_size_allowed(sw,sh);
         lab_diag_sps(sw,sh,parsed,tooLarge);
         if(parsed||tooLarge){
             v->configWidth=0;v->configHeight=0;result=parsed?-11:-12;goto done;

@@ -13,7 +13,7 @@ static void video(void *ctx,raop_ntp_t *ntp,video_decode_struct *data){
 }
 static int dimensions(void *ctx,video_codec_t codec,unsigned short ws,unsigned short hs,unsigned short xo,unsigned short yo,unsigned short w,unsigned short h){
     (void)ws;(void)hs;(void)xo;(void)yo;
-    if(codec!=VIDEO_CODEC_H264||!w||!h||w>1280||h>1280||(unsigned)w*h>1280*720)return -1;
+    if(codec!=VIDEO_CODEC_H264||!lab_live_size_allowed(w,h))return -1;
     lab_live_reset(ctx,w,h);return 0;
 }
 int main(void){

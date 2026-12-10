@@ -175,7 +175,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 }
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec {
     lab_diag_event(LAB_DIM,0);
-    if(codec!=VIDEO_CODEC_H264||!w||!h||w>1280||h>1280||w*h>1280*720)return -1;
+    if(codec!=VIDEO_CODEC_H264||!lab_live_size_allowed(w,h))return -1;
     @synchronized(videoLock) {
         if(!video||stopping)return -1;
         lab_live_reset(video,w,h);
@@ -195,7 +195,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 18\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 19\nAguardando nova conexao.";
                     }
                 }
             });
@@ -228,7 +228,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 18";
+    const char *name="AirView Lab 19";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -281,7 +281,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 18\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 19\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }

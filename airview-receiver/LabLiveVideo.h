@@ -2,6 +2,13 @@
 #define LAB_LIVE_VIDEO_H
 #include <stddef.h>
 #include <stdint.h>
+/* Keep the original 720p-class budget; allow only the one-macroblock
+ * landscape/portrait extension observed in cropped AirPlay SPS dimensions. */
+static inline int lab_live_size_allowed(size_t w,size_t h) {
+    if(!w||!h||w>1296||h>1296)return 0;
+    if(w<=1280&&h<=1280&&(uint64_t)w*h<=1280u*720u)return 1;
+    return (w>1280&&h<=720)||(h>1280&&w<=720);
+}
 typedef struct LabLiveVideo LabLiveVideo;
 /* Calls to this API must be serialized by the receiver. Never call from a
  * VideoToolbox callback. Presentation is asynchronous and bounded. */

@@ -47,8 +47,15 @@
 -(void)displayCode:(const char *)pin;
 @end
 static void audio_cb(void *ctx,raop_ntp_t *ntp,audio_decode_struct *data) {
-    (void)ctx;(void)ntp;(void)data;
+    (void)ctx;(void)ntp;
+    /* Receive the audio transport, without audible playback yet. */
+    if(data&&data->data&&data->data_len>0)lab_diag_event(LAB_AUDIO_PACKET,data->ct);
 }
+static void audio_format_cb(void *ctx,unsigned char *ct,unsigned short *spf,bool *usingScreen,bool *isMedia,uint64_t *format) {
+    (void)ctx;(void)spf;(void)usingScreen;(void)isMedia;(void)format;
+    if(ct)lab_diag_event(LAB_AUDIO_FORMAT,*ct);
+}
+static void audio_flush_cb(void *ctx){(void)ctx;lab_diag_event(LAB_AUDIO_FLUSH,0);}
 static void video_cb(void *ctx,raop_ntp_t *ntp,video_decode_struct *data) {
     (void)ntp;[(Receiver *)ctx consume:data];
 }
@@ -179,7 +186,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 15\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 16\nAguardando nova conexao.";
                     }
                 }
             });
@@ -212,15 +219,18 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 15";
+    const char *name="AirView Lab 16";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
     for(int i=0;i<64;i++)dnssd_set_airplay_features(dns,i,0);
-    int features[]={7,12,14,22,30};
+    /* Audio transport is required for long-lived mirroring on iOS clients.
+       See UxPlay issue #303. Audio is received but not rendered yet. */
+    int features[]={7,9,12,14,22,30};
     for(unsigned i=0;i<sizeof(features)/sizeof(features[0]);i++)dnssd_set_airplay_features(dns,features[i],1);
     raop_callbacks_t cb;memset(&cb,0,sizeof(cb));
     cb.cls=self;cb.audio_process=audio_cb;cb.video_process=video_cb;
+    cb.audio_get_format=audio_format_cb;cb.audio_flush=audio_flush_cb;
     cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
     cb.passwd=password_cb;cb.display_pin=pin_cb;
     cb.audio_set_client_volume=silent_volume_cb;
@@ -260,7 +270,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 15\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 16\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -285,8 +295,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
             if(size>=0 && size<262144){
-                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u\n",
-                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo);
+                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u\n",
+                    d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes);
                 fflush(diagnosticLog);
             }
         }

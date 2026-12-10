@@ -47,6 +47,9 @@ void lab_diag_event(LabDiagEvent e,int result) {
         case LAB_BAD: diagnostic.bad++;diagnostic.lastResult=result;break;
         case LAB_DIM: diagnostic.dimensions++;break;
         case LAB_COPY_SKIP: diagnostic.skippedCopies++;break;
+        case LAB_AUDIO_PACKET: diagnostic.audioPackets++;diagnostic.audioCodec=(unsigned)result;break;
+        case LAB_AUDIO_FORMAT: diagnostic.audioFormats++;diagnostic.audioCodec=(unsigned)result;break;
+        case LAB_AUDIO_FLUSH: diagnostic.audioFlushes++;break;
         case LAB_FEEDBACK: diagnostic.feedback++;break;
         case LAB_TIMEOUT: diagnostic.timeouts++;break;
         case LAB_RENEW: diagnostic.renewals++;break;

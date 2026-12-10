@@ -1,0 +1,40 @@
+name: AirView - dependencias ARMv7
+on:
+  push:
+    branches: [airview-armv7-lab]
+    paths: ['airview-deps/**', '.github/workflows/airview-deps.yml']
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [crypto, plist]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Instalar ferramentas de build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang llvm perl make
+      - name: Obter SDK legado
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/EachAndOther/Legacy-iOS-SDKs.git legacy-sdks
+          git -C legacy-sdks sparse-checkout init --cone
+          git -C legacy-sdks sparse-checkout set iPhoneOS5.1.sdk
+          git -C legacy-sdks checkout f188cd4e635c290c8a041ce857981c3d1baebdc9
+      - name: Compilar biblioteca estatica ARMv7
+        run: |
+          mkdir -p deps-output
+          bash airview-deps/build.sh "${{ matrix.library }}" "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$PWD/deps-output" 2>&1 | tee deps-output/build.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: armv7-${{ matrix.library }}-report
+          path: deps-output/
+          retention-days: 7

@@ -38,8 +38,10 @@ jobs:
           mkdir -p crypto
           bash airview-deps/build.sh crypto "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$PWD/crypto"
       - name: Compilar nucleo sem GStreamer
+        shell: bash
         run: |
           mkdir -p receiver-output
+          python3 airview-receiver/patch.py uxplay
           bash airview-receiver/build.sh "$PWD/uxplay" "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$PWD/crypto" "$PWD/plist" "$PWD/receiver-output" 2>&1 | tee receiver-output/compile.log
       - name: Linker iOS
         run: |

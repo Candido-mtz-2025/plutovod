@@ -15,7 +15,7 @@ for f in "$src"/lib/*.c "$src"/lib/llhttp/*.c "$src"/lib/playfair/*.c "$src"/lib
         echo "CORE_COMPILE_FAILED: $f"; failed=1
     fi
 done
-if (( failed )); then exit 1; fi
+if (( failed )); then echo "CORE_BUILD_FAILED"; exit 1; fi
 llvm-ar rcs "$out/libreceiver.a" "${objects[@]}"
 llvm-ar t "$out/libreceiver.a" > "$out/members.txt"
 clang "${flags[@]}" -c "$here/probe.c" -o "$out/probe.o"

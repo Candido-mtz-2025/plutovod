@@ -30,6 +30,12 @@ jobs:
           llvm-nm -u audio-report/probe.o | tee audio-report/imports.txt
           grep -q 'Mach-O armv7' audio-report/architecture.txt
           echo 'AUDIO_SDK_COMPILE_OK; hardware runtime, cookies and decode not tested'
+      - name: Testar fila limitada no host e compilar ARMv7
+        shell: bash
+        run: |
+          clang -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -g airview-audio/fifo.c airview-audio/test_fifo.c -o /tmp/test-audio-fifo
+          /tmp/test-audio-fifo | tee audio-report/fifo-test.txt
+          clang -target armv7-apple-ios5.1 -isysroot "$PWD/legacy-sdks/iPhoneOS5.1.sdk" -std=c99 -Wall -Wextra -Werror -c airview-audio/fifo.c -o audio-report/fifo.o
       - uses: actions/upload-artifact@v4
         with:
           name: audio-sdk-probe

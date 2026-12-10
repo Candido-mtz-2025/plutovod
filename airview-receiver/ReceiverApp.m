@@ -1,0 +1,184 @@
+/* Experimental foreground-only receiver; no background service. */
+#import <UIKit/UIKit.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include "raop.h"
+#include "LabLiveVideo.h"
+
+@interface Receiver : NSObject <UIApplicationDelegate> {
+    UIWindow *window;
+    UIViewController *controller;
+    UILabel *status;
+    UIButton *toggle;
+    NSTimer *timer;
+    raop_t *raop;
+    dnssd_t *dns;
+    LabLiveVideo *video;
+    NSObject *videoLock;
+    char password[9];
+    char keydir[1024];
+    BOOL stopping;
+}
+-(void)stop;
+-(void)toggle:(id)sender;
+-(void)tick:(NSTimer *)t;
+-(void)consume:(video_decode_struct *)data;
+-(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec;
+-(void)reset;
+-(const char *)password:(int *)len;
+@end
+static void audio_cb(void *ctx,raop_ntp_t *ntp,audio_decode_struct *data) {
+    (void)ctx;(void)ntp;(void)data;
+}
+static void video_cb(void *ctx,raop_ntp_t *ntp,video_decode_struct *data) {
+    (void)ntp;[(Receiver *)ctx consume:data];
+}
+static int dimensions_cb(void *ctx,video_codec_t codec,unsigned short ws,unsigned short hs,unsigned short xo,unsigned short yo,unsigned short w,unsigned short h) {
+    (void)ws;(void)hs;(void)xo;(void)yo;
+    return [(Receiver *)ctx dimensions:w height:h codec:codec];
+}
+static void reset_cb(void *ctx,reset_type_t type) {
+    (void)type;[(Receiver *)ctx reset];
+}
+static void flush_cb(void *ctx) { [(Receiver *)ctx reset]; }
+static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
+@implementation Receiver
+-(BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
+    (void)app;(void)opts;
+    videoLock=[[NSObject alloc] init];
+    window=[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    controller=[[UIViewController alloc] init];
+    controller.view.backgroundColor=[UIColor blackColor];
+    status=[[UILabel alloc] initWithFrame:CGRectMake(12,12,window.bounds.size.width-24,65)];
+    status.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    status.numberOfLines=3;status.textAlignment=UITextAlignmentCenter;
+    status.font=[UIFont systemFontOfSize:20];status.textColor=[UIColor whiteColor];
+    status.backgroundColor=[UIColor clearColor];
+    status.text=@"AirView Lab  |  experimental\nVideo sem audio. Inicie somente em rede privada.";
+    [controller.view addSubview:status];
+    toggle=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    toggle.frame=CGRectMake(12,85,window.bounds.size.width-24,44);
+    toggle.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
+    [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
+    [controller.view addSubview:toggle];
+    window.rootViewController=controller;
+    [window makeKeyAndVisible];
+    return YES;
+}
+-(const char *)password:(int *)len {
+    *len=8;return password;
+}
+-(void)consume:(video_decode_struct *)data {
+    if(!data||data->is_h265||data->data_len<=0)return;
+    @synchronized(videoLock) {
+        if(video&&!stopping) lab_live_push(video,data->data,(size_t)data->data_len);
+    }
+}
+-(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec {
+    if(codec!=VIDEO_CODEC_H264||!w||!h||w>1280||h>1280||w*h>1280*720)return -1;
+    @synchronized(videoLock) {
+        if(!video||stopping)return -1;
+        lab_live_reset(video,w,h);
+    }
+    return 0;
+}
+-(void)reset {
+    @synchronized(videoLock) {
+        if(video&&!stopping)lab_live_reset(video,0,0);
+    }
+}
+-(void)toggle:(id)sender {
+    (void)sender;
+    if(raop){[self stop];return;}
+    if([UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
+    status.text=@"Preparando receptor...";
+    @synchronized(videoLock) { stopping=NO;video=lab_live_create(); }
+    if(!video){status.text=@"VideoToolbox indisponivel";return;}
+    snprintf(password,sizeof(password),"%08u",arc4random()%100000000U);
+    char hw[6];
+    for(int i=0;i<6;i++)hw[i]=(char)(arc4random()&255);
+    hw[0]=(hw[0]&0xfc)|0x02;
+    char device[18];
+    snprintf(device,sizeof(device),"%02X:%02X:%02X:%02X:%02X:%02X",(unsigned char)hw[0],(unsigned char)hw[1],(unsigned char)hw[2],(unsigned char)hw[3],(unsigned char)hw[4],(unsigned char)hw[5]);
+    snprintf(keydir,sizeof(keydir),"%s/airview-XXXXXX",[NSTemporaryDirectory() fileSystemRepresentation]);
+    if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
+    char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
+    int err=0;
+    const char *name="AirView Lab iPad";
+    dns=dnssd_init(name,(int)strlen(name),hw,6,2,&err);
+    if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
+    /* Announce only the tested transport features; no HLS, HEVC or protected video. */
+    for(int i=0;i<64;i++)dnssd_set_airplay_features(dns,i,0);
+    int features[]={7,12,14,22,27,30};
+    for(unsigned i=0;i<sizeof(features)/sizeof(features[0]);i++)dnssd_set_airplay_features(dns,features[i],1);
+    raop_callbacks_t cb;memset(&cb,0,sizeof(cb));
+    cb.cls=self;cb.audio_process=audio_cb;cb.video_process=video_cb;
+    cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
+    cb.passwd=password_cb;
+    ntp_global_init();
+    raop=raop_init(&cb);
+    if(!raop){[self stop];status.text=@"Falha ao inicializar receptor";return;}
+    if(raop_init2(raop,0,device,keyfile)){
+        /* Upstream init2 failure leaves no valid HTTP daemon. Follow upstream
+           failure handling rather than destroying a partially initialized daemon. */
+        free(raop);raop=NULL;[self stop];status.text=@"Falha na criptografia/inicializacao";return;
+    }
+    chmod(keyfile,0600);
+    raop_set_log_level(raop,0);
+    raop_set_plist(raop,"width",1280);raop_set_plist(raop,"height",720);
+    raop_set_plist(raop,"refreshRate",30);raop_set_plist(raop,"maxFPS",30);
+    raop_set_plist(raop,"hls",0);
+    raop_set_dnssd(raop,dns);
+    unsigned short port=0;
+    if(raop_start_httpd(raop,&port)<=0||!port){[self stop];status.text=@"Falha ao abrir receptor";return;}
+    raop_set_port(raop,port);
+    if(dnssd_register_raop(dns,port)||dnssd_register_airplay(dns,port)){
+        [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
+    }
+    timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
+    status.text=[NSString stringWithFormat:@"AirView Lab iPad  |  senha %s\nExperimental: somente video H.264",password];
+    [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
+    [UIApplication sharedApplication].idleTimerDisabled=YES;
+}
+-(void)tick:(NSTimer *)t {
+    (void)t;
+    if(!dns)return;
+    for(int service=0;service<=1;service++){
+        int fd=dnssd_get_service_fd(dns,service);
+        if(fd<0||fd>=FD_SETSIZE)continue;
+        fd_set set;FD_ZERO(&set);FD_SET(fd,&set);
+        struct timeval timeout={0,0};
+        if(select(fd+1,&set,NULL,NULL,&timeout)>0){
+            if(dnssd_process_service(dns,service)!=0){[self stop];status.text=@"Erro Bonjour";return;}
+        }
+    }
+}
+-(void)stop {
+    @synchronized(videoLock) { stopping=YES; }
+    [timer invalidate];[timer release];timer=nil;
+    if(dns){dnssd_unregister_airplay(dns);dnssd_unregister_raop(dns);}
+    if(raop){raop_destroy(raop);raop=NULL;}
+    if(dns){dnssd_destroy(dns);dns=NULL;}
+    @synchronized(videoLock) { if(video){lab_live_destroy(video);video=NULL;} }
+    memset(password,0,sizeof(password));
+    if(keydir[0]){
+        NSString *path=[NSString stringWithUTF8String:keydir];
+        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];keydir[0]=0;
+    }
+    [UIApplication sharedApplication].idleTimerDisabled=NO;
+    status.text=@"Receptor parado";
+    [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
+}
+-(void)applicationWillResignActive:(UIApplication *)app { (void)app;[self stop]; }
+-(void)applicationWillTerminate:(UIApplication *)app { (void)app;[self stop]; }
+@end
+int main(int argc,char **argv) {
+    NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+    int r=UIApplicationMain(argc,argv,nil,NSStringFromClass([Receiver class]));
+    [pool drain];return r;
+}

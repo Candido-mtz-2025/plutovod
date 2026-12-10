@@ -45,7 +45,8 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
                 UIWindow *w=[[UIApplication sharedApplication] keyWindow];
                 if(w) {
                     if(!view) {
-                        view=[[UIImageView alloc] initWithFrame:w.bounds];
+                        CGRect area=w.bounds; area.origin.y+=150;area.size.height=MAX(0,area.size.height-150);
+                        view=[[UIImageView alloc] initWithFrame:area];
                         view.backgroundColor=[UIColor blackColor];
                         view.contentMode=UIViewContentModeScaleAspectFit;
                         view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;

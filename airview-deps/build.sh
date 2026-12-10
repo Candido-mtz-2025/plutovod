@@ -30,6 +30,9 @@ EOF
   make -j2 build_generated
   make -j2 libcrypto.a
   cp libcrypto.a "$out/"
+  mkdir -p "$out/include"
+  cp -R include/openssl "$out/include/"
+  cp LICENSE.txt "$out/OPENSSL-LICENSE.txt"
   llvm-ar t libcrypto.a > "$out/archive-members.txt"
   first="$(head -n 1 "$out/archive-members.txt")"
   llvm-ar p libcrypto.a "$first" > "$work/probe.o"
@@ -45,6 +48,9 @@ plist)
   llvm-ar rcs "$out/libplist.a" "$work"/objects/*.o
   llvm-ar t "$out/libplist.a" > "$out/archive-members.txt"
   cp "$work/objects/plist.o" "$work/probe.o"
+  mkdir -p "$out/include"
+  cp -R include/plist "$out/include/"
+  cp COPYING "$out/PLIST-LICENSE.txt"
   ;;
 *) exit 2;;
 esac

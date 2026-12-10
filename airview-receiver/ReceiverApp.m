@@ -48,6 +48,14 @@ static void reset_cb(void *ctx,reset_type_t type) {
 static void flush_cb(void *ctx) { [(Receiver *)ctx reset]; }
 static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
 static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
+/* UxPlay calls these even when audio rendering is disabled. */
+static double silent_volume_cb(void *ctx) { (void)ctx; return -144.0; }
+static void noop_cb(void *ctx) { (void)ctx; }
+static void conn_reset_cb(void *ctx,int reason) { (void)reason; [(Receiver *)ctx reset]; }
+static void hls_play_disabled(void *ctx,const char *url,float pos) { (void)ctx;(void)url;(void)pos; }
+static void hls_float_disabled(void *ctx,float value) { (void)ctx;(void)value; }
+static void hls_info_disabled(void *ctx,playback_info_t *info) { (void)ctx;if(info){memset(info,0,sizeof(*info));info->duration=-1.0;} }
+static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 @implementation Receiver
 -(BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
     (void)app;(void)opts;
@@ -126,7 +134,7 @@ static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 07";
+    const char *name="AirView Lab 08";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -137,6 +145,13 @@ static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
     cb.cls=self;cb.audio_process=audio_cb;cb.video_process=video_cb;
     cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
     cb.passwd=password_cb;cb.display_pin=pin_cb;
+    cb.audio_set_client_volume=silent_volume_cb;
+    cb.conn_feedback=noop_cb;cb.video_pause=noop_cb;cb.video_resume=noop_cb;
+    cb.conn_reset=conn_reset_cb;
+    cb.on_video_play=hls_play_disabled;cb.on_video_scrub=hls_float_disabled;
+    cb.on_video_rate=hls_float_disabled;cb.on_video_stop=noop_cb;
+    cb.on_video_acquire_playback_info=hls_info_disabled;
+    cb.on_video_playlist_remove=hls_remove_disabled;
     ntp_global_init();
     raop=raop_init(&cb);
     if(!raop){[self stop];status.text=@"Falha ao inicializar receptor";return;}
@@ -158,7 +173,7 @@ static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
         [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
     }
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
-    status.text=@"AirView Lab 07\nSelecione no iPhone para gerar o codigo." ;
+    status.text=@"AirView Lab 08\nSelecione no iPhone para gerar o codigo." ;
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }

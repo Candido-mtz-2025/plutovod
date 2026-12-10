@@ -83,6 +83,9 @@ jobs:
           "$RUNNER_TEMP/ldid" -S -Hsha1 -Icom.medialite.airviewreceiver candidate/AirViewReceiver.app/AirViewReceiver
           "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-otool" -l candidate/AirViewReceiver.app/AirViewReceiver > receiver-output/app-load.txt
           grep -A3 LC_CODE_SIGNATURE receiver-output/app-load.txt
+          llvm-nm -n candidate/AirViewReceiver.app/AirViewReceiver > receiver-output/app-symbols.txt
+          grep -q "_silent_volume_cb" receiver-output/app-symbols.txt
+          grep -q "_noop_cb" receiver-output/app-symbols.txt
           cp crypto/OPENSSL-LICENSE.txt plist/PLIST-LICENSE.txt candidate/
           git -C uxplay diff > candidate/uxplay-legacy.patch
           git -C uxplay archive --format=tar.gz --output="$PWD/candidate/uxplay-source.tar.gz" HEAD

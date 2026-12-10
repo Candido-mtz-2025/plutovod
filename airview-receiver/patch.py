@@ -31,3 +31,23 @@ new='''            if (pin_4 < 0) {
 assert s.count(old)==1
 p.write_text(s.replace(old,new))
 print("RANDOM_PASSWORD_FAIL_CLOSED_OK")
+
+# Defensive guards for callback slots that upstream invokes unconditionally.
+p=root/"lib/raop_handlers.h"
+s=p.read_text()
+old="plist_new_real(raop->callbacks.audio_set_client_volume(raop->callbacks.cls))"
+new="plist_new_real(raop->callbacks.audio_set_client_volume ? raop->callbacks.audio_set_client_volume(raop->callbacks.cls) : -144.0)"
+assert s.count(old)==1
+s=s.replace(old,new)
+old="    raop->callbacks.conn_feedback(raop->callbacks.cls);"
+assert s.count(old)==1
+s=s.replace(old,"    if (raop->callbacks.conn_feedback) raop->callbacks.conn_feedback(raop->callbacks.cls);")
+p.write_text(s)
+p=root/"lib/raop_rtp_mirror.c"
+s=p.read_text()
+for name in ("video_pause","video_resume"):
+    old=f"raop_rtp_mirror->callbacks.{name}(raop_rtp_mirror->callbacks.cls);"
+    assert s.count(old)>0
+    s=s.replace(old,f"if (raop_rtp_mirror->callbacks.{name}) {old}")
+p.write_text(s)
+print("RECEIVER_CALLBACK_GUARDS_OK")

@@ -20,4 +20,5 @@ enum { LAB_AVC_OK=0, LAB_AVC_INVALID=-1, LAB_AVC_LIMIT=-2, LAB_AVC_NO_CONFIG=-3 
 int lab_avc_convert(lab_avc_config *config,const uint8_t *input,size_t len,
                     uint8_t *output,size_t capacity,lab_avc_packet *packet);
 int lab_avc_make_config(const lab_avc_config *config,uint8_t *output,size_t capacity,size_t *length);
+int lab_avc_dimensions(const lab_avc_config *config,unsigned *width,unsigned *height);
 #endif

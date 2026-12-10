@@ -18,9 +18,11 @@ typedef enum { LAB_RX, LAB_RETURN, LAB_CONVERT, LAB_SETUP, LAB_DECODE,
     LAB_BAD, LAB_DIM } LabDiagEvent;
 typedef struct {
     unsigned rx,returned,presented,images,keywait,nodims,resets,flushes,pauses,resumes,empty,bad,dimensions;
+    unsigned spsWidth,spsHeight;
     int stage,lastResult;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
+void lab_diag_format(unsigned w,unsigned h);
 void lab_diag_snapshot(LabDiag *out);
 void lab_diag_reset(void);
 void lab_live_destroy(LabLiveVideo *v);

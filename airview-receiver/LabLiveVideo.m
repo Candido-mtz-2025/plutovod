@@ -19,6 +19,9 @@ void lab_diag_reset(void) {
 void lab_diag_snapshot(LabDiag *out) {
     pthread_mutex_lock(&diagnosticMutex);*out=diagnostic;pthread_mutex_unlock(&diagnosticMutex);
 }
+void lab_diag_format(unsigned w,unsigned h) {
+    pthread_mutex_lock(&diagnosticMutex);diagnostic.spsWidth=w;diagnostic.spsHeight=h;pthread_mutex_unlock(&diagnosticMutex);
+}
 void lab_diag_event(LabDiagEvent e,int result) {
     pthread_mutex_lock(&diagnosticMutex);
     switch(e){
@@ -154,8 +157,10 @@ struct LabLiveVideo {
     lab_avc_config config;
     uint8_t *sampleBytes;
     unsigned width,height;
+    unsigned configWidth,configHeight;
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
+    uint64_t sessionFrames;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
     CreateFn create; DecodeFn decode; WaitFn wait; InvalidateFn invalidate; FormatFn format;
@@ -198,7 +203,7 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;
+    v->waitingIDR=1;v->sessionFrames=0;
 }
 LabLiveVideo *lab_live_create(void) {
     LabLiveVideo *v=calloc(1,sizeof(*v));
@@ -225,7 +230,7 @@ void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     lab_diag_event(LAB_RESET,0);
     ResetSession(v);
     memset(&v->config,0,sizeof(v->config));
-    v->width=w;v->height=h;
+    v->width=w;v->height=h;v->configWidth=0;v->configHeight=0;
     v->pixelWidth=0;v->pixelHeight=0;
     [v->surface clear];
 }
@@ -245,11 +250,11 @@ void lab_live_stats(LabLiveVideo *v,LabVideoStats *out) {
 static int SetupSession(LabLiveVideo *v) {
     uint8_t avcc[2*LAB_AVC_MAX_CONFIG+16];size_t n=0;
     if(lab_avc_make_config(&v->config,avcc,sizeof(avcc),&n))return -1;
-    if(v->format(NULL,kCMVideoCodecType_H264,v->width,v->height,0x61766343,avcc,n,NULL,&v->fmt)||!v->fmt)return -1;
+    if(v->format(NULL,kCMVideoCodecType_H264,v->configWidth,v->configHeight,0x61766343,avcc,n,NULL,&v->fmt)||!v->fmt)return -1;
     NSDictionary *attrs=[NSDictionary dictionaryWithObjectsAndKeys:
        [NSNumber numberWithUnsignedInt:kCVPixelFormatType_32BGRA],(NSString *)kCVPixelBufferPixelFormatTypeKey,
-       [NSNumber numberWithUnsignedInt:v->width],(NSString *)kCVPixelBufferWidthKey,
-       [NSNumber numberWithUnsignedInt:v->height],(NSString *)kCVPixelBufferHeightKey,nil];
+       [NSNumber numberWithUnsignedInt:v->configWidth],(NSString *)kCVPixelBufferWidthKey,
+       [NSNumber numberWithUnsignedInt:v->configHeight],(NSString *)kCVPixelBufferHeightKey,nil];
     OutputRecord cb={Output,v};
     if(v->create(NULL,v->fmt,NULL,(CFDictionaryRef)attrs,&cb,&v->session)||!v->session)return -1;
     v->waitingIDR=0;return 0;
@@ -261,7 +266,15 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     lab_diag_event(LAB_CONVERT,0);
     int result=lab_avc_convert(&v->config,annexb,length,v->sampleBytes,LAB_AVC_MAX_PACKET+65536,&p);
     if(result) goto done;
-    if(p.config_changed){lab_diag_event(LAB_RESET,0);ResetSession(v);}
+    if(p.config_changed||!v->configWidth||!v->configHeight){
+        unsigned sw=0,sh=0;
+        if(p.config_changed&&v->session){lab_diag_event(LAB_RESET,0);ResetSession(v);}
+        if(lab_avc_dimensions(&v->config,&sw,&sh)||!sw||!sh||sw>1280||sh>1280||sw*sh>1280*720){
+            v->configWidth=0;v->configHeight=0;result=LAB_AVC_NO_CONFIG;goto done;
+        }
+        v->configWidth=sw;v->configHeight=sh;
+        lab_diag_format(sw,sh);
+    }
     if(!p.has_vcl){lab_diag_event(LAB_EMPTY,0);goto done;}
     if(v->waitingIDR&&!p.keyframe){lab_diag_event(LAB_KEYWAIT,0);goto done;}
     if(!v->session){lab_diag_event(LAB_SETUP,0);if(SetupSession(v)){result=-2;goto failed;}}
@@ -272,7 +285,13 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     if(!status){
         v->callbackStatus=0;
         lab_diag_event(LAB_DECODE,0);
-        status=v->decode(v->session,sample,0,(CFDictionaryRef)[NSDictionary dictionary],0);
+        /* Legacy timing dictionary used by the on-device sequence fixture. */
+        double t=(double)v->sessionFrames++/30.0;
+        NSDictionary *timing=[NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithDouble:t],@"VideoDisplay_TIME",
+            [NSNumber numberWithDouble:t],@"VideoDisplay_DTS",
+            [NSNumber numberWithDouble:t],@"VideoDisplay_PTS",nil];
+        status=v->decode(v->session,sample,0,(CFDictionaryRef)timing,0);
         if(!status){lab_diag_event(LAB_WAIT,0);status=v->wait(v->session);}
     }
     if(sample)CFRelease(sample);

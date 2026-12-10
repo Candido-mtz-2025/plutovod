@@ -117,3 +117,25 @@ replace_once('  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/
   if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/server-info"])''')
 p.write_text(s)
 print("DECODER_DIAGNOSTICS_OK")
+
+# Revision 03: fixed local H264 test, no protocol or feature changes.
+import shutil
+shutil.copyfile(Path(__file__).with_name("LabFrameTest.m"), root/"Classes/LabFrameTest.m")
+p=root/"Classes/AirPlayHTTPConnection.m"
+s=p.read_text()
+replace_once('#include <dlfcn.h>', '#include <dlfcn.h>\nextern NSDictionary *LabFrameSelfTest(void);')
+replace_once('if ([path isEqualToString:@"/lab/decoder"])\n', 'if ([path isEqualToString:@"/lab/frame-test"])\n            return YES;\n\n    if ([path isEqualToString:@"/lab/decoder"])\n')
+replace_once('  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/decoder"])', r'''
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/frame-test"])
+  {
+    NSData *data = [NSPropertyListSerialization dataFromPropertyList:LabFrameSelfTest()
+      format:NSPropertyListXMLFormat_v1_0 errorDescription:NULL];
+    HTTPDataResponse *res = [[HTTPDataResponse alloc] initWithData:data];
+    [res setHttpHeaderValue:@"text/x-apple-plist+xml" forKey:@"Content-Type"];
+    return [res autorelease];
+  }
+
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/decoder"])''')
+replace_once('[results setObject:@"02" forKey:@"revision"];', '[results setObject:@"03" forKey:@"revision"];')
+p.write_text(s)
+print("FRAME_SELFTEST_OK")

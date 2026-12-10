@@ -44,3 +44,76 @@ for p in root.rglob("*"):
         if updated != s:
             p.write_text(updated, encoding="utf-8", errors="surrogateescape")
 print("FRAMEWORK_CASE_OK")
+
+# Revision 02: runtime capability report, no changes to advertised AirPlay features.
+p = root/"Classes/AirPlayHTTPConnection.m"
+s = p.read_text()
+def replace_once(old,new):
+    global s
+    assert s.count(old)==1, old
+    s=s.replace(old,new,1)
+replace_once('#import "DeviceInfo.h"', '#import "DeviceInfo.h"\n#include <dlfcn.h>')
+replace_once('@implementation AirPlayHTTPConnection', r'''
+static NSDictionary *LabDecoderCapabilities(void)
+{
+    static NSDictionary *report = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *results = [NSMutableDictionary dictionary];
+        NSArray *libraries = [NSArray arrayWithObjects:
+            @"/System/Library/PrivateFrameworks/VideoToolbox.framework/VideoToolbox",
+            @"/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox",
+            @"/System/Library/Frameworks/CoreMedia.framework/CoreMedia",
+            @"/System/Library/Frameworks/CoreVideo.framework/CoreVideo",
+            @"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", nil];
+        NSMutableArray *handles = [NSMutableArray array];
+        NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
+        for (NSString *path in libraries) {
+            void *h = dlopen([path UTF8String], RTLD_LAZY | RTLD_LOCAL);
+            [loaded setObject:[NSNumber numberWithBool:h != NULL] forKey:path];
+            if (h) [handles addObject:[NSValue valueWithPointer:h]];
+        }
+        NSArray *symbols = [NSArray arrayWithObjects:
+            @"VTDecompressionSessionCreate", @"VTDecompressionSessionDecodeFrame",
+            @"VTDecompressionSessionInvalidate", @"VTDecompressionSessionWaitForAsynchronousFrames",
+            @"VTDecompressionSessionFinishDelayedFrames", @"VTSessionSetProperty",
+            @"CMVideoFormatDescriptionCreateFromH264ParameterSets",
+            @"CMVideoFormatDescriptionCreate", @"CMSampleBufferCreate",
+            @"CMBlockBufferCreateWithMemoryBlock", @"CMBlockBufferReplaceDataBytes",
+            @"CVPixelBufferLockBaseAddress", @"CVPixelBufferGetBaseAddress",
+            @"CVPixelBufferUnlockBaseAddress", nil];
+        NSMutableDictionary *available = [NSMutableDictionary dictionary];
+        for (NSString *name in symbols) {
+            void *addr = dlsym(RTLD_DEFAULT, [name UTF8String]);
+            for (NSValue *h in handles) {
+                if (addr) break;
+                addr = dlsym([h pointerValue], [name UTF8String]);
+            }
+            [available setObject:[NSNumber numberWithBool:addr != NULL] forKey:name];
+        }
+        [results setObject:loaded forKey:@"libraries"];
+        [results setObject:available forKey:@"symbols"];
+        [results setObject:[NSNumber numberWithBool:NSClassFromString(@"AVSampleBufferDisplayLayer") != Nil] forKey:@"AVSampleBufferDisplayLayer"];
+        [results setObject:@"02" forKey:@"revision"];
+        [results setObject:@"Symbol presence only; decoding and hardware acceleration not tested." forKey:@"scope"];
+        report = [results copy];
+        // Keep opened libraries resident to avoid invalidating runtime registrations.
+    });
+    return report;
+}
+
+@implementation AirPlayHTTPConnection''')
+replace_once('if ([path isEqualToString:@"/server-info"])\n', 'if ([path isEqualToString:@"/lab/decoder"])\n            return YES;\n\n    if ([path isEqualToString:@"/server-info"])\n')
+replace_once('  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/server-info"])', r'''
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/lab/decoder"])
+  {
+    NSData *data = [NSPropertyListSerialization dataFromPropertyList:LabDecoderCapabilities()
+      format:NSPropertyListXMLFormat_v1_0 errorDescription:NULL];
+    HTTPDataResponse *res = [[HTTPDataResponse alloc] initWithData:data];
+    [res setHttpHeaderValue:@"text/x-apple-plist+xml" forKey:@"Content-Type"];
+    return [res autorelease];
+  }
+
+  if ([method isEqualToString:@"GET"] && [path isEqualToString:@"/server-info"])''')
+p.write_text(s)
+print("DECODER_DIAGNOSTICS_OK")

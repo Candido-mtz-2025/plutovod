@@ -2,7 +2,7 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdio.h>
 #include <string.h>
-static void probe(const char *name,AudioFormatID codec,UInt32 frames,
+static void probe(const char *name,UInt32 codec,UInt32 frames,
                   const unsigned char *cookie,UInt32 cookieLen) {
     AudioStreamBasicDescription src,dst;
     memset(&src,0,sizeof(src));memset(&dst,0,sizeof(dst));

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+src="$1"
+sdk="$2"
+linker="$3"
+out="$4"
+mkdir -p "$out/objects"
+exec > >(tee "$out/report.txt") 2>&1
+dirs=(Classes CocoaAsyncSocket CocoaLumberjack HTTPServer iPad iPhone)
+inc=()
+for d in "${dirs[@]}"; do inc+=("-I$src/$d"); done
+mapfile -t files < <(find "${dirs[@]/#/$src/}" -type f -name '*.m' | sort)
+files+=("$src/AirView-main.m")
+objs=()
+for f in "${files[@]}"; do
+  o="$out/objects/$(basename "$f" .m).o"
+  echo "Compiling $(basename "$f")"
+  clang -target armv7-apple-ios5.1 -isysroot "$sdk" -fblocks -fno-objc-arc -fno-stack-protector -Wno-deprecated-declarations -Wno-error=implicit-function-declaration -include "$src/AirView-Prefix.pch" "${inc[@]}" -c "$f" -o "$o"
+  objs+=("$o")
+done
+"$linker" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -framework Foundation -framework UIKit -framework CoreGraphics -framework MediaPlayer -framework CFNetwork -framework Security -framework CoreFoundation -lSystem -lobjc -o "$out/AirView" "${objs[@]}"
+file "$out/AirView"
+"${linker%-ld}-otool" -l "$out/AirView" | grep -A4 LC_VERSION_MIN_IPHONEOS
+"${linker%-ld}-otool" -L "$out/AirView"
+echo "AIRVIEW_LINK_OK (not signed, not installed, not a tested IPA)"

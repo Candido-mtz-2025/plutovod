@@ -8,7 +8,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +41,24 @@ jobs:
           grep -q 'Mach-O.*arm' architecture.txt
           "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-otool" -l probe.dylib > load-commands.txt
           grep -A4 LC_VERSION_MIN_IPHONEOS load-commands.txt
+      - name: Obter SDK 5.1 de arquivo historico para teste
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/EachAndOther/Legacy-iOS-SDKs.git legacy-sdks
+          git -C legacy-sdks sparse-checkout init --cone
+          git -C legacy-sdks sparse-checkout set iPhoneOS5.1.sdk
+          git -C legacy-sdks checkout f188cd4e635c290c8a041ce857981c3d1baebdc9
+          test -f legacy-sdks/iPhoneOS5.1.sdk/SDKSettings.plist
+          test -f legacy-sdks/iPhoneOS5.1.sdk/usr/lib/libSystem.B.dylib
+          test -f legacy-sdks/iPhoneOS5.1.sdk/System/Library/Frameworks/UIKit.framework/UIKit
+      - name: Compilar AirView experimental
+        run: |
+          bash airview-lab/build.sh "$PWD/upstream" "$PWD/legacy-sdks/iPhoneOS5.1.sdk" "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" "$PWD/airview-build"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: airview-build-report
+          path: airview-build/report.txt
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

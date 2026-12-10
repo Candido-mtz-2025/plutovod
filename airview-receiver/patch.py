@@ -15,3 +15,19 @@ assert s.count(old)==1
 s=s.replace(old,new).replace("#endif /* !__OpenBSD__ */","#endif /* optional keepalive controls */")
 p.write_text(s)
 print("LEGACY_SOCKET_PATCH_OK")
+
+# Fail closed on entropy failure instead of accepting upstream's fallback PIN.
+p=root/"lib/raop_handlers.h"
+s=p.read_text()
+old='''            if (pin_4 < 0) {
+                logger_log(raop->logger, LOGGER_ERR, "Failed to generate random pin");
+                pin_4 = 1234;
+            }'''
+new='''            if (pin_4 < 0) {
+                logger_log(raop->logger, LOGGER_ERR, "Failed to generate random pin");
+                http_response_init(response, "RTSP/1.0", 503, "Authentication unavailable");
+                return false;
+            }'''
+assert s.count(old)==1
+p.write_text(s.replace(old,new))
+print("RANDOM_PASSWORD_FAIL_CLOSED_OK")

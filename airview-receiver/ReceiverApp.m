@@ -19,7 +19,7 @@
     dnssd_t *dns;
     LabLiveVideo *video;
     NSObject *videoLock;
-    char password[9];
+    unsigned authGeneration;
     char keydir[1024];
     BOOL stopping;
 }
@@ -30,6 +30,7 @@
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec;
 -(void)reset;
 -(const char *)password:(int *)len;
+-(void)displayCode:(const char *)pin;
 @end
 static void audio_cb(void *ctx,raop_ntp_t *ntp,audio_decode_struct *data) {
     (void)ctx;(void)ntp;(void)data;
@@ -46,6 +47,7 @@ static void reset_cb(void *ctx,reset_type_t type) {
 }
 static void flush_cb(void *ctx) { [(Receiver *)ctx reset]; }
 static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
+static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
 @implementation Receiver
 -(BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
     (void)app;(void)opts;
@@ -71,7 +73,22 @@ static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx pas
     return YES;
 }
 -(const char *)password:(int *)len {
-    *len=8;return password;
+    *len=-1;return NULL;
+}
+-(void)displayCode:(const char *)pin {
+    if(!pin || strlen(pin)<4)return;
+    for(int i=0;i<4;i++)if(pin[i]<'0'||pin[i]>'9')return;
+    char four[5];memcpy(four,pin,4);four[4]=0;
+    NSString *code=[[NSString alloc] initWithUTF8String:four];
+    unsigned generation;
+    @synchronized(videoLock) { generation=authGeneration; }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @synchronized(videoLock) {
+            if(!stopping && generation==authGeneration)
+                status.text=[NSString stringWithFormat:@"Codigo AirPlay: %@\nDigite no iPhone. Somente video H.264.",code];
+        }
+    });
+    [code release];
 }
 -(void)consume:(video_decode_struct *)data {
     if(!data||data->is_h265||data->data_len<=0)return;
@@ -99,7 +116,7 @@ static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx pas
     status.text=@"Preparando receptor...";
     @synchronized(videoLock) { stopping=NO;video=lab_live_create(); }
     if(!video){status.text=@"VideoToolbox indisponivel";return;}
-    snprintf(password,sizeof(password),"%08u",arc4random()%100000000U);
+    @synchronized(videoLock) { authGeneration++; }
     char hw[6];
     for(int i=0;i<6;i++)hw[i]=(char)(arc4random()&255);
     hw[0]=(hw[0]&0xfc)|0x02;
@@ -109,17 +126,17 @@ static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx pas
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab iPad";
-    dns=dnssd_init(name,(int)strlen(name),hw,6,2,&err);
+    const char *name="AirView Lab 07";
+    dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
     for(int i=0;i<64;i++)dnssd_set_airplay_features(dns,i,0);
-    int features[]={7,12,14,22,27,30};
+    int features[]={7,12,14,22,30};
     for(unsigned i=0;i<sizeof(features)/sizeof(features[0]);i++)dnssd_set_airplay_features(dns,features[i],1);
     raop_callbacks_t cb;memset(&cb,0,sizeof(cb));
     cb.cls=self;cb.audio_process=audio_cb;cb.video_process=video_cb;
     cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
-    cb.passwd=password_cb;
+    cb.passwd=password_cb;cb.display_pin=pin_cb;
     ntp_global_init();
     raop=raop_init(&cb);
     if(!raop){[self stop];status.text=@"Falha ao inicializar receptor";return;}
@@ -141,7 +158,7 @@ static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx pas
         [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
     }
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
-    status.text=[NSString stringWithFormat:@"AirView Lab iPad  |  senha %s\nExperimental: somente video H.264",password];
+    status.text=@"AirView Lab 07\nSelecione no iPhone para gerar o codigo." ;
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -165,7 +182,7 @@ static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx pas
     if(raop){raop_destroy(raop);raop=NULL;}
     if(dns){dnssd_destroy(dns);dns=NULL;}
     @synchronized(videoLock) { if(video){lab_live_destroy(video);video=NULL;} }
-    memset(password,0,sizeof(password));
+    @synchronized(videoLock) { authGeneration++; }
     if(keydir[0]){
         NSString *path=[NSString stringWithUTF8String:keydir];
         [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];keydir[0]=0;

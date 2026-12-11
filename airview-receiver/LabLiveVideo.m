@@ -137,8 +137,9 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @interface LabLiveSurface : NSObject <UIGestureRecognizerDelegate> {
     LabZoomViewport *view;
     CGFloat pinchStart;
-    UIButton *formatButton,*audioButton;
+    UIButton *formatButton,*audioButton,*exitButton;
     UISegmentedControl *formats;
+    NSTimer *controlsTimer;
     NSInteger selectedMode;
     UIImage *pending;
     NSTimer *presentTimer;
@@ -156,6 +157,12 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)toggleFormats:(id)sender;
 -(void)chooseFormat:(UISegmentedControl *)sender;
 -(void)restartAudio:(id)sender;
+-(void)exitFull:(id)sender;
+-(void)setFull:(BOOL)value;
+-(void)showControls;
+-(void)hideControls;
+-(void)hideControlsTick:(NSTimer *)timer;
+-(void)cancelControlsTimer;
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
@@ -208,18 +215,24 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
                 [view addGestureRecognizer:pinch];[pinch release];
                 [view setScreenMode:selectedMode];
                 formatButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
-                formatButton.frame=CGRectMake(8,8,96,36);
+                formatButton.frame=CGRectMake(8,8,96,44);
                 [formatButton setTitle:@"Formato" forState:UIControlStateNormal];
                 [formatButton addTarget:self action:@selector(toggleFormats:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:formatButton];formatButton.hidden=YES;
                 audioButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
-                audioButton.frame=CGRectMake(view.bounds.size.width-120,8,112,36);
+                audioButton.frame=CGRectMake(view.bounds.size.width-208,8,112,44);
                 audioButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
                 [audioButton setTitle:@"Reativar som" forState:UIControlStateNormal];
                 [audioButton addTarget:self action:@selector(restartAudio:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:audioButton];audioButton.hidden=YES;
-                formats=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Ajustar",@"Preencher",@"4:3",@"16:9",nil]] autorelease];
-                formats.frame=CGRectMake(8,52,MAX(0,view.bounds.size.width-16),38);
+                exitButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
+                exitButton.frame=CGRectMake(view.bounds.size.width-88,8,80,44);
+                exitButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
+                [exitButton setTitle:@"Sair" forState:UIControlStateNormal];
+                [exitButton addTarget:self action:@selector(exitFull:) forControlEvents:UIControlEventTouchUpInside];
+                [view addSubview:exitButton];exitButton.hidden=YES;
+                formats=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Encaixar",@"Cortar",@"Esticar 4:3",@"Esticar 16:9",nil]] autorelease];
+                formats.frame=CGRectMake(8,60,MAX(0,view.bounds.size.width-16),44);
                 formats.autoresizingMask=UIViewAutoresizingFlexibleWidth;
                 formats.selectedSegmentIndex=selectedMode;
                 [formats addTarget:self action:@selector(chooseFormat:) forControlEvents:UIControlEventValueChanged];
@@ -236,7 +249,13 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)toggleFull:(UITapGestureRecognizer *)tap {
     (void)tap;
     if(!view.superview)return;
-    full=!full;
+    if(!full){[self setFull:YES];return;}
+    if(formatButton.hidden)[self showControls];else [self hideControls];
+}
+-(void)exitFull:(id)sender { (void)sender;[self setFull:NO]; }
+-(void)setFull:(BOOL)value {
+    if(!view.superview||full==value)return;
+    full=value;
     [[UIApplication sharedApplication] setStatusBarHidden:full withAnimation:UIStatusBarAnimationNone];
     UIView *host=view.superview;
     [host setNeedsLayout];[host layoutIfNeeded];
@@ -247,12 +266,27 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     [UIView setAnimationsEnabled:NO];
     view.frame=area;
     [view setZoom:1.0];
-    formatButton.hidden=!full;audioButton.hidden=!full;formats.hidden=YES;
+    if(full)[self showControls];else [self hideControls];
     [UIView setAnimationsEnabled:animations];
 }
+-(void)cancelControlsTimer {
+    [controlsTimer invalidate];[controlsTimer release];controlsTimer=nil;
+}
+-(void)showControls {
+    if(!view||!full)return;
+    [self cancelControlsTimer];
+    formatButton.hidden=NO;audioButton.hidden=NO;exitButton.hidden=NO;
+    controlsTimer=[[NSTimer timerWithTimeInterval:formats.hidden?3.0:6.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
+    [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
+}
+-(void)hideControls {
+    [self cancelControlsTimer];
+    formatButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;formats.hidden=YES;
+}
+-(void)hideControlsTick:(NSTimer *)timer { if(timer==controlsTimer)[self hideControls]; }
 -(void)pinch:(UIPinchGestureRecognizer *)gesture {
     if(!view||!full)return;
-    if(gesture.state==UIGestureRecognizerStateBegan)pinchStart=[view zoom];
+    if(gesture.state==UIGestureRecognizerStateBegan){pinchStart=[view zoom];[self hideControls];}
     if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged)
         [view setZoom:pinchStart*gesture.scale];
 }
@@ -264,14 +298,15 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     while(v&&v!=view){if([v isKindOfClass:[UIControl class]])return NO;v=v.superview;}
     return YES;
 }
--(void)toggleFormats:(id)sender { (void)sender;if(full&&formats)formats.hidden=!formats.hidden; }
+-(void)toggleFormats:(id)sender { (void)sender;if(full&&formats){formats.hidden=!formats.hidden;[self showControls];} }
 -(void)chooseFormat:(UISegmentedControl *)sender {
     selectedMode=sender.selectedSegmentIndex;
-    [view setZoom:1.0];[view setScreenMode:selectedMode];formats.hidden=YES;
+    [view setZoom:1.0];[view setScreenMode:selectedMode];[self hideControls];
 }
 -(void)restartAudio:(id)sender {
     (void)sender;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LabRestartAudio" object:nil];
+    [self hideControls];
 }
 -(void)counts:(LabVideoStats *)out {
     @synchronized(self){out->presented=presented;out->dropped=dropped;}
@@ -284,9 +319,10 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
             BOOL current;
             @synchronized(self){current=token==epoch;}
             if(current){
+                [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
-                formatButton=nil;audioButton=nil;formats=nil;
+                formatButton=nil;audioButton=nil;exitButton=nil;formats=nil;
             }
         });
     }
@@ -295,10 +331,11 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     @synchronized(self){closed=YES;}
     [self clear];
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self cancelControlsTimer];
         [presentTimer invalidate];[presentTimer release];presentTimer=nil;
     });
 }
--(void)dealloc { [pending release];[view release];[super dealloc]; }
+-(void)dealloc { [controlsTimer invalidate];[controlsTimer release];[pending release];[view release];[super dealloc]; }
 @end
 
 struct LabLiveVideo {

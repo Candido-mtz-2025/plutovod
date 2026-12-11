@@ -204,7 +204,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 22\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 23\nAguardando nova conexao.";
                     }
                 }
             });
@@ -238,7 +238,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 22";
+    const char *name="AirView Lab 23";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -293,7 +293,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 22\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 23\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -313,7 +313,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         const char *stage="idle";
         switch(d.stage){case LAB_CONVERT:stage="convert";break;case LAB_SETUP:stage="setup";break;case LAB_DECODE:stage="decode";break;case LAB_WAIT:stage="wait";break;case LAB_COPY:stage="copy";break;case LAB_RESET:stage="reset";break;case LAB_FLUSH:stage="flush";break;default:break;}
         if(!awaitingFrame && st.width && st.height){
-            status.text=[NSString stringWithFormat:@"%u x %u | RX %.1f / DEC %.1f / TELA %.1f\n%s | Ret %u/%u | IDR %u | Dim0 %u\nPausa %u / Resume %u | Erros %u | Toque: tela cheia",
+            status.text=[NSString stringWithFormat:@"%u x %u | RX %.1f / DEC %.1f / TELA %.1f\n%s | Ret %u/%u | IDR %u | Dim0 %u\nPausa %u / Resume %u | Erros %u | Toque: tela cheia/menu",
                 st.width,st.height,rx/dt,dec/dt,shown/dt,stage,d.returned,d.rx,d.keywait,d.nodims,d.pauses,d.resumes,d.bad];
         }
         if(diagnosticLog){

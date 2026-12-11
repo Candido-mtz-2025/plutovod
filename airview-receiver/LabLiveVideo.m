@@ -332,6 +332,7 @@ struct LabLiveVideo {
     int waitingIDR;
     uint64_t sessionFrames,inputPts;
     uint64_t lastCopyTick,lastCropTick;
+    double copyBudget;
     LabInset crop,candidateCrop;
     unsigned cropMatches,cropWidth,cropHeight;
     unsigned presentationFPS;
@@ -401,7 +402,7 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;
+    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
     v->crop=(LabInset){0,0};v->candidateCrop=v->crop;v->cropMatches=v->cropWidth=v->cropHeight=0;
 }
 LabLiveVideo *lab_live_create(void) {
@@ -513,14 +514,23 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         uint64_t now=mach_absolute_time();
         unsigned limit=v->presentationFPS;
         if(v->configWidth*v->configHeight>500000 && limit>20)limit=20;
-        if(v->lastCopyTick&&v->timebase.denom&&limit){
-            double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
-            if(elapsed<1000000000.0/limit*0.85){
+        /* Accumulate time across skipped pictures. Allow modest arrival jitter,
+           but cap credit at one frame and never catch up with a burst. */
+        if(v->timebase.denom&&limit){
+            double period=1000000000.0/limit;
+            if(!v->lastCopyTick||now<v->lastCopyTick)v->copyBudget=period;
+            else {
+                double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
+                v->copyBudget+=elapsed;
+                if(v->copyBudget>period*1.25)v->copyBudget=period*1.25;
+            }
+            v->lastCopyTick=now;
+            if(v->copyBudget<period*0.75){
                 CVPixelBufferRelease(v->pixel);v->pixel=NULL;
                 v->decoded++;lab_diag_event(LAB_COPY_SKIP,0);goto done;
             }
+            v->copyBudget-=period;
         }
-        v->lastCopyTick=now;
         lab_diag_event(LAB_COPY,0);
         UIImage *im=ImageFromPixel(v,v->pixel,now);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;

@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>AirView Receiver</string>
 <key>CFBundleDisplayName</key><string>AirView RX Lab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>21</string>
-<key>CFBundleShortVersionString</key><string>0.26</string>
+<key>CFBundleVersion</key><string>22</string>
+<key>CFBundleShortVersionString</key><string>0.27</string>
 <key>MinimumOSVersion</key><string>5.1</string>
 <key>UIDeviceFamily</key><array><integer>2</integer></array>
 <key>UIRequiredDeviceCapabilities</key><array><string>armv7</string></array>

@@ -18,6 +18,9 @@ static float volume_db=-18.0f;
 /* Queue lifetime, allocation and enqueue are main-thread-only. The output
    callback only releases a buffer slot under lock. Never dispose under lock. */
 static AudioQueueRef queue;
+static AudioQueueTimelineRef timeline;
+static OSStatus timeline_status;
+static uint64_t lastEnqueuedPts;
 static AudioQueueBufferRef buffers[SLOTS];
 static unsigned used[SLOTS];
 static unsigned seen_generation,queued,started,failed,created;
@@ -46,7 +49,8 @@ static void dispose_queue(void) {
     old=queue;queue=NULL;
     memset(buffers,0,sizeof(buffers));memset(used,0,sizeof(used));
     pthread_mutex_unlock(&lock);
-    if(old){AudioQueueStop(old,1);AudioQueueDispose(old,1);}
+    if(old){if(timeline)AudioQueueDisposeTimeline(old,timeline);AudioQueueStop(old,1);AudioQueueDispose(old,1);}
+    timeline=NULL;timeline_status=0;lastEnqueuedPts=0;
     started=0;queued=0;memset(clockMap,0,sizeof(clockMap));
 }
 void lab_audio_begin(void) {
@@ -130,6 +134,8 @@ static int open_queue(unsigned spf) {
         create_status=AudioQueueAllocateBuffer(q,GROUP*PACKET_MAX,&buffers[i]);
         if(create_status){dispose_queue();return 0;}
     }
+    timeline_status=AudioQueueCreateTimeline(q,&timeline);
+    if(timeline_status)timeline=NULL;
     created++;return 1;
 }
 void lab_audio_pump(void) {
@@ -199,6 +205,7 @@ void lab_audio_pump(void) {
         enqueue_status=AudioQueueEnqueueBuffer(q,b,GROUP,desc);
         if(enqueue_status){failed=1;retry_tick=now;dispose_queue();return;}
         clockMap[queued%MAP_COUNT]=(ClockMap){queued,firstPts,mapValid};
+        lastEnqueuedPts=mapValid?firstPts+(uint64_t)((GROUP-1)*480.0*1e9/44100.0):0;
         queued++;
     }
     if(!started&&queued>=3){
@@ -208,21 +215,21 @@ void lab_audio_pump(void) {
     }
 }
 void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
-    unsigned busy=0,i,gen;
+    unsigned busy=0,i,gen,depth;
     pthread_mutex_lock(&lock);
     for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
-    gen=generation;
+    gen=generation;depth=count;
     pthread_mutex_unlock(&lock);
     AudioTimeStamp stamp;memset(&stamp,0,sizeof(stamp));Boolean discontinuity=0;
-    OSStatus status=-1;int valid=0,av=0;double sample=-1;
+    OSStatus status=-1;int valid=0,av=0,feed=0,feedValid=0;double sample=-1;
+    unsigned mapValid=0;uint64_t clockGroup=0;
     double age=elapsed_seconds(mach_absolute_time(),videoTick);
     if(queue&&started&&gen==seen_generation){
-        status=AudioQueueGetCurrentTime(queue,NULL,&stamp,&discontinuity);
-        if(!status&&!discontinuity&&(stamp.mFlags&kAudioTimeStampSampleTimeValid)&&
-           isfinite(stamp.mSampleTime)&&stamp.mSampleTime>=0&&stamp.mSampleTime<(double)queued*GROUP_FRAMES){
-            sample=stamp.mSampleTime;
+        status=AudioQueueGetCurrentTime(queue,timeline,&stamp,&discontinuity);
+        if(!status&&(stamp.mFlags&kAudioTimeStampSampleTimeValid)&&isfinite(stamp.mSampleTime))sample=stamp.mSampleTime;
+        if(!status&&!discontinuity&&sample>=0&&sample<(double)queued*GROUP_FRAMES){
             uint64_t g=(uint64_t)(sample/GROUP_FRAMES);
-            ClockMap m=clockMap[g%MAP_COUNT];
+            ClockMap m=clockMap[g%MAP_COUNT];clockGroup=g;mapValid=m.valid&&m.group==g;
             if(m.valid&&m.group==g&&videoPts&&videoTick&&age<0.2){
                 double audioPts=(double)m.pts+(sample-(double)g*GROUP_FRAMES)*1e9/44100.0;
                 double diff=(audioPts-(double)videoPts)/1e6;
@@ -230,8 +237,12 @@ void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
             }
         }
     }
-    fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f",
-        av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample);
+    if(queue&&started&&gen==seen_generation&&lastEnqueuedPts&&videoPts&&videoTick&&age<0.2){
+        double d=((double)lastEnqueuedPts-(double)videoPts)/1e6;
+        if(fabs(d)<2000){feed=(int)d;feedValid=1;}
+    }
+    fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
+        av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));
 }
 void lab_audio_log(FILE *out) {
     unsigned n,r,d,done,ct,spf,gap_count;float db;

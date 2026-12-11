@@ -20,8 +20,13 @@ static unsigned lab_crop_edge(const uint8_t *p,size_t stride,unsigned w,unsigned
     while(last<max&&lab_crop_line(p,stride,w,h,n-1-last,vertical))last+=step;
     if(first>=max||last>=max||first<n/32||last<n/32)return 0;
     if(first>last+2*step||last>first+2*step)return 0;
-    unsigned v=first<last?first:last;
-    return v>2*step?v-2*step:0;
+    /* The coarse scan ended at the first non-dark sample. Refine only
+       the last step on each side, and retain one source pixel as a guard. */
+    unsigned f=first>step?first-step:0,l=last>step?last-step:0;
+    while(f<first&&lab_crop_line(p,stride,w,h,f,vertical))f++;
+    while(l<last&&lab_crop_line(p,stride,w,h,n-1-l,vertical))l++;
+    unsigned v=f<l?f:l;
+    return v>1?v-1:0;
 }
 static LabInset lab_crop_detect(const uint8_t *p,size_t stride,unsigned w,unsigned h) {
     LabInset r={0,0};

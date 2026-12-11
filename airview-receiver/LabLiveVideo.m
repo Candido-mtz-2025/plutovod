@@ -96,10 +96,13 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @interface LabZoomViewport : UIView {
     UIImageView *imageView;
     CGFloat zoom;
+    BOOL exactWidth,fullScreen;
     CGSize inset,imageSize;
 }
 -(void)setPicture:(UIImage *)image inset:(CGSize)value;
 -(void)setZoom:(CGFloat)value;
+-(void)setFullScreen:(BOOL)value;
+-(void)toggleExactWidth;
 -(CGFloat)zoom;
 @end
 @implementation LabZoomViewport
@@ -119,7 +122,15 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     if(imageSize.width<=0||imageSize.height<=0){imageView.frame=b;return;}
     CGFloat usefulW=imageSize.width-2*inset.width,usefulH=imageSize.height-2*inset.height;
     if(usefulW<=0||usefulH<=0){usefulW=imageSize.width;usefulH=imageSize.height;}
-    CGFloat scale=MIN(b.size.width/usefulW,b.size.height/usefulH)*zoom;
+    CGFloat widthScale=b.size.width/usefulW,heightScale=b.size.height/usefulH;
+    CGFloat fit=MIN(widthScale,heightScale);
+    /* Use the actual drawable viewport (1024x768 in full landscape on
+       iPad 1), not a hard-coded orientation or a stretched texture.
+       Automatic near-fit allows at most a 4% uniform enlargement.
+       Explicit width mode can crop top/bottom, never distort. */
+    BOOL landscape=fullScreen&&b.size.width>b.size.height&&usefulW>=usefulH;
+    if(landscape&&(exactWidth||widthScale<=fit*1.04))fit=widthScale;
+    CGFloat scale=fit*zoom;
     CGFloat w=imageSize.width*scale,h=imageSize.height*scale;
     imageView.frame=CGRectMake(CGRectGetMidX(b)-w/2,CGRectGetMidY(b)-h/2,w,h);
 }
@@ -130,6 +141,8 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     imageView.image=image;
 }
 -(void)setZoom:(CGFloat)value { zoom=MAX(1.0,MIN(3.0,value));[self setNeedsLayout]; }
+-(void)setFullScreen:(BOOL)value { fullScreen=value;exactWidth=NO;[self setNeedsLayout]; }
+-(void)toggleExactWidth { if(fullScreen&&self.bounds.size.width>self.bounds.size.height)exactWidth=!exactWidth;else exactWidth=NO;zoom=1.0;[self setNeedsLayout]; }
 -(CGFloat)zoom { return zoom; }
 -(void)dealloc { [imageView release];[super dealloc]; }
 @end
@@ -254,7 +267,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     BOOL animations=[UIView areAnimationsEnabled];
     [UIView setAnimationsEnabled:NO];
     view.frame=area;
-    [view setZoom:1.0];
+    [view setFullScreen:full];[view setZoom:1.0];
     if(full)[self showControls];else [self hideControls];
     [UIView setAnimationsEnabled:animations];
 }
@@ -280,7 +293,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
         [view setZoom:pinchStart*gesture.scale];
 }
 -(void)resetZoom:(UITapGestureRecognizer *)tap {
-    (void)tap;if(view&&full)[view setZoom:1.0];
+    (void)tap;if(view&&full)[view toggleExactWidth];
 }
 -(BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
     (void)g;UIView *v=touch.view;
@@ -509,7 +522,9 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
            BGRA frames faster than the presentation budget. */
         uint64_t now=mach_absolute_time();
         unsigned limit=v->presentationFPS;
-        if(v->configWidth*v->configHeight>500000 && limit>20)limit=20;
+        /* Conservative RX29 trial: reduce copy pressure, preserving
+           negotiated source FPS and every reference decode. */
+        if(limit>18)limit=18;
         /* Accumulate time across skipped pictures. Allow modest arrival jitter,
            but cap credit at one frame and never catch up with a burst. */
         if(v->timebase.denom&&limit){

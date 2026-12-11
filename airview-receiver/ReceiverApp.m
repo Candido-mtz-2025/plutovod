@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "raop.h"
 #include "LabLiveVideo.h"
+#include "LabAudio.h"
 
 @interface LabReceiverController : UIViewController
 @end
@@ -25,6 +26,7 @@
     LabDiag lastDiag;
     FILE *diagnosticLog;
     NSTimer *timer;
+    NSTimer *audioTimer;
     raop_t *raop;
     dnssd_t *dns;
     LabLiveVideo *video;
@@ -39,6 +41,7 @@
 -(void)stop;
 -(void)toggle:(id)sender;
 -(void)tick:(NSTimer *)t;
+-(void)audioTick:(NSTimer *)t;
 -(void)consume:(video_decode_struct *)data;
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec;
 -(void)reset;
@@ -48,14 +51,16 @@
 @end
 static void audio_cb(void *ctx,raop_ntp_t *ntp,audio_decode_struct *data) {
     (void)ctx;(void)ntp;
-    /* Receive the audio transport, without audible playback yet. */
-    if(data&&data->data&&data->data_len>0)lab_diag_event(LAB_AUDIO_PACKET,data->ct);
+    if(data&&data->data&&data->data_len>0){
+        lab_diag_event(LAB_AUDIO_PACKET,data->ct);
+        lab_audio_receive(data->ct,data->data,(size_t)data->data_len);
+    }
 }
 static void audio_format_cb(void *ctx,unsigned char *ct,unsigned short *spf,bool *usingScreen,bool *isMedia,uint64_t *format) {
-    (void)ctx;(void)spf;(void)usingScreen;(void)isMedia;(void)format;
-    if(ct)lab_diag_event(LAB_AUDIO_FORMAT,*ct);
+    (void)ctx;(void)usingScreen;(void)isMedia;(void)format;
+    if(ct){lab_diag_event(LAB_AUDIO_FORMAT,*ct);lab_audio_format(*ct,spf?*spf:0);}
 }
-static void audio_flush_cb(void *ctx){(void)ctx;lab_diag_event(LAB_AUDIO_FLUSH,0);}
+static void audio_flush_cb(void *ctx){(void)ctx;lab_diag_event(LAB_AUDIO_FLUSH,0);lab_audio_flush();}
 static void video_cb(void *ctx,raop_ntp_t *ntp,video_decode_struct *data) {
     (void)ntp;[(Receiver *)ctx consume:data];
 }
@@ -69,8 +74,9 @@ static void reset_cb(void *ctx,reset_type_t type) {
 static void flush_cb(void *ctx) { [(Receiver *)ctx flushVideo]; }
 static const char *password_cb(void *ctx,int *len) { return [(Receiver *)ctx password:len]; }
 static void pin_cb(void *ctx,char *pin) { [(Receiver *)ctx displayCode:pin]; }
-/* UxPlay calls these even when audio rendering is disabled. */
-static double silent_volume_cb(void *ctx) { (void)ctx; return -144.0; }
+/* Report a conservative audible initial level, then honor sender volume. */
+static double client_volume_cb(void *ctx) { (void)ctx; return lab_audio_get_volume(); }
+static void volume_cb(void *ctx,float db) { (void)ctx;lab_audio_volume(db); }
 static void noop_cb(void *ctx) { (void)ctx; }
 static void pause_cb(void *ctx){(void)ctx;lab_diag_event(LAB_PAUSE,0);}
 static void resume_cb(void *ctx){(void)ctx;lab_diag_event(LAB_RESUME,0);}
@@ -84,6 +90,7 @@ static void receiver_log(void *ctx,int level,const char *msg) {
     else if(strstr(msg,"TEARDOWN request,")){
         int flags=(strstr(msg,"96=1")?1:0)|(strstr(msg,"110=1")?2:0);
         lab_diag_event(LAB_TEARDOWN,flags);
+        if(flags&1)lab_audio_format(0,0);
     }
     else if(strstr(msg,"Connection closed on socket"))lab_diag_event(LAB_CLOSED,0);
     else if(strstr(msg,"raop_rtp_mirror exiting TCP thread"))lab_diag_event(LAB_TCPEND,0);
@@ -114,7 +121,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     status.numberOfLines=3;status.textAlignment=UITextAlignmentCenter;
     status.font=[UIFont systemFontOfSize:16];status.textColor=[UIColor whiteColor];
     status.backgroundColor=[UIColor clearColor];
-    status.text=@"AirView Lab  |  experimental\nVideo sem audio. Inicie somente em rede privada.";
+    status.text=@"AirView Lab  |  experimental\nAudio AAC-ELD experimental. Somente rede privada.";
     [controller.view addSubview:status];
     toggle=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
     toggle.frame=CGRectMake(12,85,window.bounds.size.width-24,44);
@@ -145,7 +152,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         @synchronized(videoLock) {
             if(!stopping && generation==authGeneration) {
                 awaitingFrame=YES;
-                status.text=[NSString stringWithFormat:@"Codigo AirPlay: %@\nDigite no iPhone. Somente video H.264.",code];
+                status.text=[NSString stringWithFormat:@"Codigo AirPlay: %@\nDigite no iPhone. Video H.264 e audio experimental.",code];
             }
         }
     });
@@ -195,7 +202,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 19\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 20\nAguardando nova conexao.";
                     }
                 }
             });
@@ -213,11 +220,12 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if([UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
     status.text=@"Preparando receptor...";
     lab_diag_reset();memset(&lastDiag,0,sizeof(lastDiag));
+    lab_audio_begin();
     diagnosticLog=fopen("/var/mobile/Library/Logs/AirViewLab-diagnostic.txt","w");
     if(diagnosticLog)chmod("/var/mobile/Library/Logs/AirViewLab-diagnostic.txt",0600);
     @synchronized(statsLock){memset(&snapshot,0,sizeof(snapshot));}
     @synchronized(videoLock) { stopping=NO;video=lab_live_create(); }
-    if(!video){status.text=@"VideoToolbox indisponivel";return;}
+    if(!video){[self stop];status.text=@"VideoToolbox indisponivel";return;}
     @synchronized(videoLock) { authGeneration++; }
     char hw[6];
     for(int i=0;i<6;i++)hw[i]=(char)(arc4random()&255);
@@ -228,13 +236,13 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 19";
+    const char *name="AirView Lab 20";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
     for(int i=0;i<64;i++)dnssd_set_airplay_features(dns,i,0);
     /* Audio transport is required for long-lived mirroring on iOS clients.
-       See UxPlay issue #303. Audio is received but not rendered yet. */
+       See UxPlay issue #303. AAC-ELD playback is experimental. */
     /* Match upstream audio transport and format capability indicators.
        Keep HLS, HEVC, buffered audio, PTP and other unimplemented modes off. */
     int features[]={7,9,11,12,14,18,19,20,21,22,30};
@@ -244,7 +252,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     cb.audio_get_format=audio_format_cb;cb.audio_flush=audio_flush_cb;
     cb.video_set_codec_and_size=dimensions_cb;cb.video_reset=reset_cb;cb.video_flush=flush_cb;
     cb.passwd=password_cb;cb.display_pin=pin_cb;
-    cb.audio_set_client_volume=silent_volume_cb;
+    cb.audio_set_client_volume=client_volume_cb;cb.audio_set_volume=volume_cb;
     cb.conn_feedback=feedback_cb;cb.video_pause=pause_cb;cb.video_resume=resume_cb;
     cb.conn_reset=conn_reset_cb;
     cb.on_video_play=hls_play_disabled;cb.on_video_scrub=hls_float_disabled;
@@ -277,14 +285,16 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(dnssd_register_raop(dns,port)||dnssd_register_airplay(dns,port)){
         [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
     }
+    audioTimer=[[NSTimer scheduledTimerWithTimeInterval:0.04 target:self selector:@selector(audioTick:) userInfo:nil repeats:YES] retain];
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 19\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 20\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
+-(void)audioTick:(NSTimer *)t { (void)t;lab_audio_pump(); }
 -(void)tick:(NSTimer *)t {
     (void)t;
     if(!dns)return;
@@ -306,8 +316,9 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
             if(size>=0 && size<262144){
-                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u\n",
+                fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
+                lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);
             }
         }
@@ -327,9 +338,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 -(void)stop {
     @synchronized(videoLock) { stopping=YES; }
     [timer invalidate];[timer release];timer=nil;
+    [audioTimer invalidate];[audioTimer release];audioTimer=nil;
     if(diagnosticLog){fclose(diagnosticLog);diagnosticLog=NULL;}
     if(dns){dnssd_unregister_airplay(dns);dnssd_unregister_raop(dns);}
     if(raop){raop_destroy(raop);raop=NULL;}
+    lab_audio_end();
     if(dns){dnssd_destroy(dns);dns=NULL;}
     @synchronized(videoLock) { if(video){lab_live_destroy(video);video=NULL;} }
     @synchronized(videoLock) { authGeneration++; }

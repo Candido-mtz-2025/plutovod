@@ -75,7 +75,8 @@ jobs:
           sdk="$PWD/legacy-sdks/iPhoneOS5.1.sdk"
           mkdir -p candidate/AirViewReceiver.app
           clang -target armv7-apple-ios5.1 -isysroot "$sdk" -fno-stack-protector -fblocks -fno-objc-arc -Iairview-receiver -Iuxplay/lib -c airview-receiver/ReceiverApp.m -o receiver-output/app.o
-          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -o candidate/AirViewReceiver.app/AirViewReceiver "$sdk/usr/lib/crt1.3.1.o" receiver-output/app.o receiver-output/live.o receiver-output/avc.o receiver-output/libreceiver.a crypto/libcrypto.a plist/libplist.a -framework Foundation -framework UIKit -framework CoreGraphics -framework CoreMedia -framework CoreVideo -lSystem -lobjc 2>&1 | tee receiver-output/app-link.log
+          clang -target armv7-apple-ios5.1 -isysroot "$sdk" -fno-stack-protector -std=c99 -Wall -Wextra -c airview-receiver/LabAudio.c -o receiver-output/audio.o
+          "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-ld" -arch armv7 -ios_version_min 5.1 -syslibroot "$sdk" -L"$sdk/usr/lib" -F"$sdk/System/Library/Frameworks" -o candidate/AirViewReceiver.app/AirViewReceiver "$sdk/usr/lib/crt1.3.1.o" receiver-output/app.o receiver-output/audio.o receiver-output/live.o receiver-output/avc.o receiver-output/libreceiver.a crypto/libcrypto.a plist/libplist.a -framework Foundation -framework UIKit -framework CoreGraphics -framework CoreMedia -framework CoreVideo -framework AudioToolbox -lSystem -lobjc 2>&1 | tee receiver-output/app-link.log
           cp airview-receiver/Info.plist candidate/AirViewReceiver.app/
           curl --fail --location --retry 2 https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64 -o "$RUNNER_TEMP/ldid"
           echo "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9  $RUNNER_TEMP/ldid" | sha256sum -c -
@@ -84,7 +85,7 @@ jobs:
           "$RUNNER_TEMP/cctools/bin/arm-apple-darwin11-otool" -l candidate/AirViewReceiver.app/AirViewReceiver > receiver-output/app-load.txt
           grep -A3 LC_CODE_SIGNATURE receiver-output/app-load.txt
           llvm-nm -n candidate/AirViewReceiver.app/AirViewReceiver > receiver-output/app-symbols.txt
-          grep -q "_silent_volume_cb" receiver-output/app-symbols.txt
+          grep -q "_client_volume_cb" receiver-output/app-symbols.txt
           grep -q "_noop_cb" receiver-output/app-symbols.txt
           cp crypto/OPENSSL-LICENSE.txt plist/PLIST-LICENSE.txt candidate/
           git -C uxplay diff > candidate/uxplay-legacy.patch

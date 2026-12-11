@@ -4,6 +4,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdint.h>
+#include <mach/mach_time.h>
 enum { PACKET_MAX=2048, RING_COUNT=64, GROUP=4, SLOTS=8 };
 typedef struct { unsigned size; unsigned char bytes[PACKET_MAX]; } Packet;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
@@ -16,6 +17,13 @@ static AudioQueueRef queue;
 static AudioQueueBufferRef buffers[SLOTS];
 static unsigned used[SLOTS];
 static unsigned seen_generation,queued,started,failed,created;
+static unsigned recovery_attempts,recoveries,stalls,watch_done,watch_rx;
+static uint64_t watch_tick,retry_tick;
+static mach_timebase_info_data_t audio_timebase;
+static double elapsed_seconds(uint64_t now,uint64_t then) {
+    if(!then||now<then||!audio_timebase.denom)return 0;
+    return (double)(now-then)*audio_timebase.numer/audio_timebase.denom/1000000000.0;
+}
 static OSStatus session_status,create_status,cookie_status,enqueue_status,start_status;
 static int session_initialized,session_active;
 static void output_cb(void *ctx,AudioQueueRef q,AudioQueueBufferRef b) {
@@ -42,6 +50,8 @@ void lab_audio_begin(void) {
     format_ct=format_spf=0;volume_db=-18.0f;generation++;
     pthread_mutex_unlock(&lock);
     seen_generation=0;failed=created=0;
+    recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
+    watch_tick=retry_tick=0;mach_timebase_info(&audio_timebase);
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
 void lab_audio_end(void) {
@@ -110,18 +120,38 @@ static int open_queue(unsigned spf) {
     created++;return 1;
 }
 void lab_audio_pump(void) {
-    unsigned g,ct,spf,n,i,j;float db;AudioQueueRef q;
+    unsigned g,ct,spf,n,i,j,rx,done;float db;AudioQueueRef q;
+    uint64_t now=mach_absolute_time();
     pthread_mutex_lock(&lock);
-    g=generation;ct=format_ct;spf=format_spf;n=count;db=volume_db;
+    g=generation;ct=format_ct;spf=format_spf;n=count;db=volume_db;rx=received;done=returned;
     pthread_mutex_unlock(&lock);
     if(g!=seen_generation){
         dispose_queue();seen_generation=g;failed=0;
+        recovery_attempts=0;retry_tick=0;watch_tick=now;watch_done=done;watch_rx=rx;
         create_status=cookie_status=enqueue_status=start_status=0;
     }
-    if(ct!=8||failed)return;
+    if(ct!=8)return;
+    /* Recover only when traffic is demonstrably continuing. Never restart
+       video or the network session for an audio-only issue. */
+    if(!started||done!=watch_done||!watch_tick){
+        watch_tick=now;watch_done=done;watch_rx=rx;
+    }else if(elapsed_seconds(now,watch_tick)>=2.0){
+        if(rx-watch_rx>=GROUP*4){
+            stalls++;
+            if(recovery_attempts<2){
+                dispose_queue();failed=1;retry_tick=now;
+            }
+        }
+        watch_tick=now;watch_done=done;watch_rx=rx;
+    }
+    if(failed){
+        if(recovery_attempts>=2||n<GROUP||elapsed_seconds(now,retry_tick)<1.0)return;
+        recovery_attempts++;recoveries++;failed=0;
+        watch_tick=now;watch_done=done;watch_rx=rx;
+    }
     if(!queue){
         if(n<GROUP)return;
-        if(!open_queue(spf)){failed=1;return;}
+        if(!open_queue(spf)){failed=1;retry_tick=now;return;}
     }
     q=queue;
     AudioQueueSetParameter(q,kAudioQueueParam_Volume,db<=-144?0.0f:powf(10.0f,db/20.0f));
@@ -140,12 +170,12 @@ void lab_audio_pump(void) {
         b->mAudioDataByteSize=off;used[i]=1;
         pthread_mutex_unlock(&lock);
         enqueue_status=AudioQueueEnqueueBuffer(q,b,GROUP,desc);
-        if(enqueue_status){failed=1;dispose_queue();return;}
+        if(enqueue_status){failed=1;retry_tick=now;dispose_queue();return;}
         queued++;
     }
     if(!started&&queued>=3){
         start_status=AudioQueueStart(q,NULL);
-        if(start_status){failed=1;dispose_queue();return;}
+        if(start_status){failed=1;retry_tick=now;dispose_queue();return;}
         started=1;
     }
 }
@@ -154,6 +184,6 @@ void lab_audio_log(FILE *out) {
     pthread_mutex_lock(&lock);
     n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;
     pthread_mutex_unlock(&lock);
-    fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d\n",
-        ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db);
+    fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d aqStall=%u aqRecover=%u aqRetry=%u\n",
+        ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db,stalls,recoveries,recovery_attempts);
 }

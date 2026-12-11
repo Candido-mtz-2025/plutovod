@@ -91,8 +91,40 @@ typedef OSStatus (*WaitFn)(CFTypeRef);
 typedef void (*InvalidateFn)(CFTypeRef);
 typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UInt8 *,CFIndex,CFDictionaryRef,CMFormatDescriptionRef *);
 
+/* A clipped viewport keeps zoom and rotation in UIKit, not in the decoder. */
+@interface LabZoomViewport : UIView {
+    UIImageView *imageView;
+    CGFloat zoom;
+}
+-(void)setPicture:(UIImage *)image;
+-(void)setZoom:(CGFloat)value;
+-(CGFloat)zoom;
+@end
+@implementation LabZoomViewport
+-(id)initWithFrame:(CGRect)frame {
+    if((self=[super initWithFrame:frame])){
+        self.backgroundColor=[UIColor blackColor];self.clipsToBounds=YES;
+        zoom=1.0;
+        imageView=[[UIImageView alloc] initWithFrame:self.bounds];
+        imageView.contentMode=UIViewContentModeScaleAspectFit;
+        [self addSubview:imageView];
+    }
+    return self;
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b=self.bounds;
+    CGFloat w=b.size.width*zoom,h=b.size.height*zoom;
+    imageView.frame=CGRectMake(CGRectGetMidX(b)-w/2,CGRectGetMidY(b)-h/2,w,h);
+}
+-(void)setPicture:(UIImage *)image { imageView.image=image; }
+-(void)setZoom:(CGFloat)value { zoom=MAX(1.0,MIN(3.0,value));[self setNeedsLayout]; }
+-(CGFloat)zoom { return zoom; }
+-(void)dealloc { [imageView release];[super dealloc]; }
+@end
 @interface LabLiveSurface : NSObject {
-    UIImageView *view;
+    LabZoomViewport *view;
+    CGFloat pinchStart;
     UIImage *pending;
     NSTimer *presentTimer;
     BOOL timerRequested,closed,full;
@@ -104,6 +136,8 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)clear;
 -(void)close;
 -(void)toggleFull:(UITapGestureRecognizer *)tap;
+-(void)pinch:(UIPinchGestureRecognizer *)gesture;
+-(void)resetZoom:(UITapGestureRecognizer *)tap;
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
@@ -142,16 +176,20 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
         if(host){
             if(!view){
                 CGRect area=host.bounds;area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);
-                view=[[UIImageView alloc] initWithFrame:area];
-                view.backgroundColor=[UIColor blackColor];
-                view.contentMode=UIViewContentModeScaleAspectFit;
+                view=[[LabZoomViewport alloc] initWithFrame:area];
                 view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
                 view.userInteractionEnabled=YES;
                 UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleFull:)];
+                UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(resetZoom:)];
+                doubleTap.numberOfTapsRequired=2;
+                [tap requireGestureRecognizerToFail:doubleTap];
                 [view addGestureRecognizer:tap];[tap release];
+                [view addGestureRecognizer:doubleTap];[doubleTap release];
+                UIPinchGestureRecognizer *pinch=[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinch:)];
+                [view addGestureRecognizer:pinch];[pinch release];
                 [host addSubview:view];full=NO;
             }
-            view.image=next;
+            [view setPicture:next];
             lab_diag_event(LAB_PRESENT,0);
             @synchronized(self){presented++;}
         }
@@ -162,13 +200,26 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     (void)tap;
     if(!view.superview)return;
     full=!full;
-    CGRect area=view.superview.bounds;
+    [[UIApplication sharedApplication] setStatusBarHidden:full withAnimation:UIStatusBarAnimationNone];
+    UIView *host=view.superview;
+    [host setNeedsLayout];[host layoutIfNeeded];
+    CGRect area=host.bounds;
     if(!full){area.origin.y+=184;area.size.height=MAX(0,area.size.height-184);}
     /* Do not animate a large live texture or rebuild the decoder. */
     BOOL animations=[UIView areAnimationsEnabled];
     [UIView setAnimationsEnabled:NO];
     view.frame=area;
+    [view setZoom:1.0];
     [UIView setAnimationsEnabled:animations];
+}
+-(void)pinch:(UIPinchGestureRecognizer *)gesture {
+    if(!view||!full)return;
+    if(gesture.state==UIGestureRecognizerStateBegan)pinchStart=[view zoom];
+    if(gesture.state==UIGestureRecognizerStateBegan||gesture.state==UIGestureRecognizerStateChanged)
+        [view setZoom:pinchStart*gesture.scale];
+}
+-(void)resetZoom:(UITapGestureRecognizer *)tap {
+    (void)tap;if(view&&full)[view setZoom:1.0];
 }
 -(void)counts:(LabVideoStats *)out {
     @synchronized(self){out->presented=presented;out->dropped=dropped;}
@@ -180,7 +231,10 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL current;
             @synchronized(self){current=token==epoch;}
-            if(current){[view removeFromSuperview];[view release];view=nil;}
+            if(current){
+                if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
+                [view removeFromSuperview];[view release];view=nil;full=NO;
+            }
         });
     }
 }

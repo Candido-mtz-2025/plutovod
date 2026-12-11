@@ -202,7 +202,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 20\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 21\nAguardando nova conexao.";
                     }
                 }
             });
@@ -236,7 +236,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 20";
+    const char *name="AirView Lab 21";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -285,12 +285,13 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(dnssd_register_raop(dns,port)||dnssd_register_airplay(dns,port)){
         [self stop];status.text=@"Falha ao anunciar no Bonjour";return;
     }
-    audioTimer=[[NSTimer scheduledTimerWithTimeInterval:0.04 target:self selector:@selector(audioTick:) userInfo:nil repeats:YES] retain];
+    audioTimer=[[NSTimer timerWithTimeInterval:0.04 target:self selector:@selector(audioTick:) userInfo:nil repeats:YES] retain];
+    [[NSRunLoop mainRunLoop] addTimer:audioTimer forMode:NSRunLoopCommonModes];
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=@"AirView Lab 20\nSelecione no iPhone para gerar o codigo.";
+    status.text=@"AirView Lab 21\nSelecione no iPhone para gerar o codigo.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -309,13 +310,21 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         const char *stage="idle";
         switch(d.stage){case LAB_CONVERT:stage="convert";break;case LAB_SETUP:stage="setup";break;case LAB_DECODE:stage="decode";break;case LAB_WAIT:stage="wait";break;case LAB_COPY:stage="copy";break;case LAB_RESET:stage="reset";break;case LAB_FLUSH:stage="flush";break;default:break;}
         if(!awaitingFrame && st.width && st.height){
-            status.text=[NSString stringWithFormat:@"%u x %u | RX %.1f / DEC %.1f / TELA %.1f\n%s | Ret %u/%u | IDR %u | Dim0 %u\nPausa %u / Resume %u | Erros %u | Toque p/ ampliar",
+            status.text=[NSString stringWithFormat:@"%u x %u | RX %.1f / DEC %.1f / TELA %.1f\n%s | Ret %u/%u | IDR %u | Dim0 %u\nPausa %u / Resume %u | Erros %u | Toque: tela cheia",
                 st.width,st.height,rx/dt,dec/dt,shown/dt,stage,d.returned,d.rx,d.keywait,d.nodims,d.pauses,d.resumes,d.bad];
         }
         if(diagnosticLog){
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
-            if(size>=0 && size<262144){
+            if(size>=262144){
+                fclose(diagnosticLog);diagnosticLog=NULL;
+                const char *path="/var/mobile/Library/Logs/AirViewLab-diagnostic.txt";
+                const char *previous="/var/mobile/Library/Logs/AirViewLab-diagnostic.previous.txt";
+                if(rename(path,previous)==0)diagnosticLog=fopen(path,"w");
+                if(diagnosticLog)chmod(path,0600);
+                size=0;
+            }
+            if(diagnosticLog && size>=0 && size<262144){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
                 lab_audio_log(diagnosticLog);

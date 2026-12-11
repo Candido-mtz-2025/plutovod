@@ -21,7 +21,7 @@
     UILabel *status;
     UIButton *toggle,*pinToggle;
     BOOL requirePin,sessionRequirePin;
-    UISegmentedControl *quality;
+    UISegmentedControl *quality,*audioSync;
     NSUInteger lastFrames,lastPresented;
     CFAbsoluteTime lastStats;
     LabDiag lastDiag;
@@ -140,10 +140,15 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [pinToggle addTarget:self action:@selector(togglePin:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:pinToggle];
     quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 15",@"540p / 24",@"720p / 30",nil]];
-    quality.frame=CGRectMake(12,134,window.bounds.size.width-24,40);
+    quality.frame=CGRectMake(12,134,window.bounds.size.width-254,40);
     quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     quality.selectedSegmentIndex=0;
     [controller.view addSubview:quality];
+    audioSync=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Som 0",@"+40ms",@"+80ms",nil]];
+    audioSync.frame=CGRectMake(window.bounds.size.width-232,134,220,40);
+    audioSync.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
+    audioSync.selectedSegmentIndex=0;
+    [controller.view addSubview:audioSync];
     window.rootViewController=controller;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(restartAudio:) name:@"LabRestartAudio" object:nil];
     [window makeKeyAndVisible];
@@ -220,7 +225,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 30\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 31\nAguardando nova conexao.";
                     }
                 }
             });
@@ -240,6 +245,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     status.text=@"Preparando receptor...";
     lab_diag_reset();memset(&lastDiag,0,sizeof(lastDiag));
     lab_audio_begin();
+    NSInteger syncChoice=audioSync.selectedSegmentIndex;
+    lab_audio_set_delay_ms(syncChoice==1?40:syncChoice==2?80:0);
     diagnosticLog=fopen("/var/mobile/Library/Logs/AirViewLab-diagnostic.txt","w");
     if(diagnosticLog)chmod("/var/mobile/Library/Logs/AirViewLab-diagnostic.txt",0600);
     @synchronized(statsLock){memset(&snapshot,0,sizeof(snapshot));}
@@ -255,7 +262,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 30";
+    const char *name="AirView Lab 31";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -307,10 +314,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     audioTimer=[[NSTimer timerWithTimeInterval:0.04 target:self selector:@selector(audioTick:) userInfo:nil repeats:YES] retain];
     [[NSRunLoop mainRunLoop] addTimer:audioTimer forMode:NSRunLoopCommonModes];
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
-    quality.enabled=NO;
+    quality.enabled=NO;audioSync.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 30\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 30\nSem codigo. Use somente em rede privada.";
+    status.text=sessionRequirePin?@"AirView Lab 31\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 31\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -382,7 +389,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];keydir[0]=0;
     }
     [UIApplication sharedApplication].idleTimerDisabled=NO;
-    quality.enabled=YES;pinToggle.enabled=YES;
+    quality.enabled=YES;audioSync.enabled=YES;pinToggle.enabled=YES;
     status.text=@"Receptor parado";
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
 }

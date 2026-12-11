@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <mach/mach_time.h>
 enum { PACKET_MAX=2048, RING_COUNT=64, GROUP=4, SLOTS=8 };
-typedef struct { unsigned size; uint64_t pts; unsigned char bytes[PACKET_MAX]; } Packet;
+typedef struct { unsigned size; uint64_t pts,arrival; unsigned char bytes[PACKET_MAX]; } Packet;
 /* Diagnostic-only mapping of enqueued sample positions to sender timestamps. */
 enum { MAP_COUNT=64, GROUP_FRAMES=GROUP*480 };
 typedef struct { uint64_t group,pts; unsigned valid; } ClockMap;
@@ -24,6 +24,7 @@ static uint64_t lastEnqueuedPts;
 static AudioQueueBufferRef buffers[SLOTS];
 static unsigned used[SLOTS];
 static unsigned seen_generation,queued,started,failed,created;
+static unsigned delay_ms,delay_waits;
 static unsigned recovery_attempts,recoveries,stalls,watch_done,watch_rx;
 static uint64_t watch_tick,retry_tick,last_packet_tick,query_tick;
 static unsigned gaps,stopped_checks,hardware_running;
@@ -59,12 +60,13 @@ void lab_audio_begin(void) {
     active=1;head=count=received=dropped=returned=0;
     format_ct=format_spf=0;volume_db=-18.0f;generation++;
     pthread_mutex_unlock(&lock);
-    seen_generation=0;failed=created=0;
+    seen_generation=0;failed=created=0;delay_ms=delay_waits=0;
     recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
     watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
     gaps=stopped_checks=hardware_running=0;running_status=volume_status=0;
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
+void lab_audio_set_delay_ms(unsigned ms) { if(!queue)delay_ms=(ms==40||ms==80)?ms:0; }
 void lab_audio_end(void) {
     pthread_mutex_lock(&lock);
     active=0;head=count=0;format_ct=format_spf=0;generation++;
@@ -95,7 +97,7 @@ void lab_audio_receive_timed(unsigned ct,const void *bytes,size_t len,uint64_t p
     last_packet_tick=now;
     if(count==RING_COUNT){head=(head+1)%RING_COUNT;count--;dropped++;}
     Packet *p=&ring[(head+count)%RING_COUNT];
-    p->size=(unsigned)len;p->pts=pts;memcpy(p->bytes,bytes,len);count++;
+    p->size=(unsigned)len;p->pts=pts;p->arrival=now;memcpy(p->bytes,bytes,len);count++;
     pthread_mutex_unlock(&lock);
 }
 void lab_audio_volume(float db) {
@@ -189,6 +191,11 @@ void lab_audio_pump(void) {
         uint64_t firstPts=0;unsigned mapValid=1;
         pthread_mutex_lock(&lock);
         if(g!=generation||count<GROUP){pthread_mutex_unlock(&lock);break;}
+        /* Optional bounded residence time in the existing packet ring.
+           Do not reorder/drop packets, retimestamp, or alter AAC/queue startup. */
+        if(delay_ms&&elapsed_seconds(mach_absolute_time(),ring[(head+GROUP-1)%RING_COUNT].arrival)<(double)delay_ms/1000.0){
+            delay_waits++;pthread_mutex_unlock(&lock);break;
+        }
         if(used[i]){pthread_mutex_unlock(&lock);continue;}
         AudioQueueBufferRef b=buffers[i];
         for(j=0;j<GROUP;j++){
@@ -241,6 +248,7 @@ void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
         double d=((double)lastEnqueuedPts-(double)videoPts)/1e6;
         if(fabs(d)<2000){feed=(int)d;feedValid=1;}
     }
+    fprintf(out," syncDelay=%u syncWaits=%u",delay_ms,delay_waits);
     fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
         av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));
 }

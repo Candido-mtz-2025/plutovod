@@ -6,6 +6,8 @@
 /* begin/end/pump/log: main thread. Input callbacks: receiver threads.
    End is called only after receiver threads have stopped. */
 void lab_audio_begin(void);
+/* Main thread, once before a new receiver session starts. */
+void lab_audio_set_delay_ms(unsigned ms);
 void lab_audio_end(void);
 void lab_audio_format(unsigned ct,unsigned spf);
 void lab_audio_flush(void);

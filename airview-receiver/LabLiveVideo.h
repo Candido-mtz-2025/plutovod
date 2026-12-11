@@ -39,11 +39,13 @@ typedef struct {
     int stage,lastResult;
     uint64_t presentPts,presentTick;
     unsigned catchup,catchupEntries,catchupSkips,copyFPS;
+    unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);
 void lab_diag_work(int elapsedMs,int lagMs,int valid);
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps);
+void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms);
 void lab_diag_snapshot(LabDiag *out);
 void lab_diag_reset(void);
 void lab_live_destroy(LabLiveVideo *v);

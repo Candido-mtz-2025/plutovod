@@ -146,6 +146,8 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(CGFloat)zoom { return zoom; }
 -(void)dealloc { [imageView release];[super dealloc]; }
 @end
+/* Three retained images maximum, reusing the already-created BGRA copy. */
+typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage;
 @interface LabLiveSurface : NSObject <UIGestureRecognizerDelegate> {
     LabZoomViewport *view;
     CGFloat pinchStart;
@@ -154,6 +156,9 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     UIImage *pending;
     CGSize pendingInset;
     uint64_t pendingPts;
+    LabHeldImage held[3];
+    unsigned heldCount,delayMs;
+    mach_timebase_info_data_t holdTimebase;
     NSTimer *presentTimer;
     BOOL timerRequested,closed,full;
     unsigned presented,dropped;
@@ -161,6 +166,8 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 }
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts;
 -(void)presentTick:(NSTimer *)timer;
+-(void)setDelayMs:(unsigned)ms;
+-(void)discardHeld;
 -(void)clear;
 -(void)close;
 -(void)toggleFull:(UITapGestureRecognizer *)tap;
@@ -176,11 +183,30 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
+-(void)setDelayMs:(unsigned)ms {
+    @synchronized(self){delayMs=(ms==60||ms==120)?ms:0;mach_timebase_info(&holdTimebase);}
+}
+-(void)discardHeld {
+    @synchronized(self){
+        for(unsigned i=0;i<heldCount;i++)[held[i].image release];
+        heldCount=0;memset(held,0,sizeof(held));
+        pthread_mutex_lock(&diagnosticMutex);diagnostic.videoQueue=0;diagnostic.videoHoldMs=0;pthread_mutex_unlock(&diagnosticMutex);
+    }
+}
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts {
     @synchronized(self) {
         if(closed)return;
-        if(pending)dropped++;
-        [pending release];pending=[image retain];pendingInset=value;pendingPts=pts;
+        if(delayMs&&holdTimebase.denom){
+            if(heldCount==3){
+                [held[0].image release];held[0]=held[1];held[1]=held[2];heldCount--;dropped++;
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.videoOverflow++;pthread_mutex_unlock(&diagnosticMutex);
+            }
+            held[heldCount++]=(LabHeldImage){[image retain],value,pts,mach_absolute_time()};
+            pthread_mutex_lock(&diagnosticMutex);diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;pthread_mutex_unlock(&diagnosticMutex);
+        }else{
+            if(pending)dropped++;
+            [pending release];pending=[image retain];pendingInset=value;pendingPts=pts;
+        }
         if(timerRequested)return;
         timerRequested=YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -202,7 +228,23 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     unsigned token;
     @synchronized(self) {
         if(closed)return;
-        token=epoch;next=pending;nextInset=pendingInset;nextPts=pendingPts;pending=nil; /* transfer ownership */
+        token=epoch;
+        if(delayMs&&holdTimebase.denom){
+            uint64_t now=mach_absolute_time();unsigned holdMs=0;
+            /* Present the newest mature frame; never replay a stale burst. */
+            while(heldCount){
+                LabHeldImage f=held[0];
+                double age=now>=f.tick?(double)(now-f.tick)*holdTimebase.numer/holdTimebase.denom/1e6:0;
+                if(age<delayMs)break;
+                if(next){[next release];dropped++;}
+                next=f.image;nextInset=f.inset;nextPts=f.pts;holdMs=(unsigned)age;
+                for(unsigned i=1;i<heldCount;i++)held[i-1]=held[i];
+                heldCount--;memset(&held[heldCount],0,sizeof(held[0]));
+            }
+            pthread_mutex_lock(&diagnosticMutex);diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;if(next)diagnostic.videoHoldMs=holdMs;pthread_mutex_unlock(&diagnosticMutex);
+        }else{
+            next=pending;nextInset=pendingInset;nextPts=pendingPts;pending=nil; /* transfer ownership */
+        }
     }
     if(!next)return;
     BOOL current;
@@ -311,6 +353,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)clear {
     @synchronized(self) {
         [pending release];pending=nil;
+        [self discardHeld];
         unsigned token=++epoch;
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL current;
@@ -333,7 +376,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
         [presentTimer invalidate];[presentTimer release];presentTimer=nil;
     });
 }
--(void)dealloc { [controlsTimer invalidate];[controlsTimer release];[pending release];[view release];[super dealloc]; }
+-(void)dealloc { [controlsTimer invalidate];[controlsTimer release];[pending release];for(unsigned i=0;i<heldCount;i++)[held[i].image release];[view release];[super dealloc]; }
 @end
 
 struct LabLiveVideo {
@@ -407,6 +450,7 @@ static UIImage *ImageFromPixel(LabLiveVideo *v,CVPixelBufferRef p,uint64_t now) 
     return im;
 }
 static void ResetSession(LabLiveVideo *v) {
+    [v->surface discardHeld];
     if(v->session) {
         v->wait(v->session);
         v->invalidate(v->session); CFRelease(v->session); v->session=NULL;
@@ -441,6 +485,7 @@ LabLiveVideo *lab_live_create(void) {
 }
 void lab_live_set_pts(LabLiveVideo *v,uint64_t pts) { if(v)v->inputPts=pts; }
 void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inputLag=lagMs;v->inputLagValid=valid;} }
+void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30)v->presentationFPS=fps;
 }

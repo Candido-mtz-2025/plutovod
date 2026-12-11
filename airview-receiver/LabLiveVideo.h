@@ -14,6 +14,7 @@ typedef struct LabLiveVideo LabLiveVideo;
  * VideoToolbox callback. Presentation is asynchronous and bounded. */
 LabLiveVideo *lab_live_create(void);
 void lab_live_reset(LabLiveVideo *v,unsigned width,unsigned height);
+void lab_live_set_pts(LabLiveVideo *v,uint64_t pts);
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length);
 typedef struct { unsigned width,height,decoded,presented,dropped,errors; } LabVideoStats;
 void lab_live_flush(LabLiveVideo *v);
@@ -35,6 +36,7 @@ typedef struct {
     int spsResult,vtStatus,vtCallbackStatus;
     int resetType,connReason,lagMs,lagValid,workMs,peakWorkMs;
     int stage,lastResult;
+    uint64_t presentPts,presentTick;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

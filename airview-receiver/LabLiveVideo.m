@@ -140,12 +140,13 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     NSTimer *controlsTimer;
     UIImage *pending;
     CGSize pendingInset;
+    uint64_t pendingPts;
     NSTimer *presentTimer;
     BOOL timerRequested,closed,full;
     unsigned presented,dropped;
     unsigned epoch;
 }
--(void)submit:(UIImage *)image inset:(CGSize)value;
+-(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts;
 -(void)presentTick:(NSTimer *)timer;
 -(void)clear;
 -(void)close;
@@ -162,11 +163,11 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
--(void)submit:(UIImage *)image inset:(CGSize)value {
+-(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts {
     @synchronized(self) {
         if(closed)return;
         if(pending)dropped++;
-        [pending release];pending=[image retain];pendingInset=value;
+        [pending release];pending=[image retain];pendingInset=value;pendingPts=pts;
         if(timerRequested)return;
         timerRequested=YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -184,10 +185,11 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     (void)timer;
     UIImage *next=nil;
     CGSize nextInset=CGSizeZero;
+    uint64_t nextPts=0;
     unsigned token;
     @synchronized(self) {
         if(closed)return;
-        token=epoch;next=pending;nextInset=pendingInset;pending=nil; /* transfer ownership */
+        token=epoch;next=pending;nextInset=pendingInset;nextPts=pendingPts;pending=nil; /* transfer ownership */
     }
     if(!next)return;
     BOOL current;
@@ -225,7 +227,9 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
                 [host addSubview:view];full=NO;
             }
             [view setPicture:next inset:nextInset];
-            lab_diag_event(LAB_PRESENT,0);
+            pthread_mutex_lock(&diagnosticMutex);
+            diagnostic.presented++;diagnostic.presentPts=nextPts;diagnostic.presentTick=mach_absolute_time();
+            pthread_mutex_unlock(&diagnosticMutex);
             @synchronized(self){presented++;}
         }
     }
@@ -299,6 +303,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
             BOOL current;
             @synchronized(self){current=token==epoch;}
             if(current){
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.presentPts=diagnostic.presentTick=0;pthread_mutex_unlock(&diagnosticMutex);
                 [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
@@ -325,7 +330,7 @@ struct LabLiveVideo {
     unsigned configWidth,configHeight;
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
-    uint64_t sessionFrames;
+    uint64_t sessionFrames,inputPts;
     uint64_t lastCopyTick,lastCropTick;
     LabInset crop,candidateCrop;
     unsigned cropMatches,cropWidth,cropHeight;
@@ -420,6 +425,7 @@ LabLiveVideo *lab_live_create(void) {
     mach_timebase_info(&v->timebase);
     return v;
 }
+void lab_live_set_pts(LabLiveVideo *v,uint64_t pts) { if(v)v->inputPts=pts; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30)v->presentationFPS=fps;
 }
@@ -518,7 +524,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         lab_diag_event(LAB_COPY,0);
         UIImage *im=ImageFromPixel(v,v->pixel,now);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->crop.x,v->crop.y)];}
+        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->crop.x,v->crop.y) pts:v->inputPts];}
         else v->errors++;
     } else lab_diag_event(LAB_EMPTY,0);
     goto done;

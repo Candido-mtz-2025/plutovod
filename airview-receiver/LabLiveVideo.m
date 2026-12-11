@@ -346,6 +346,8 @@ struct LabLiveVideo {
     uint64_t sessionFrames,inputPts;
     uint64_t lastCopyTick,lastCropTick;
     double copyBudget;
+    int inputLag,inputLagValid;
+    unsigned catchup,lateFrames,earlyFrames;
     LabCropState cropState;
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
@@ -412,6 +414,8 @@ static void ResetSession(LabLiveVideo *v) {
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
+    v->catchup=v->lateFrames=v->earlyFrames=0;
+    pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=0;pthread_mutex_unlock(&diagnosticMutex);
     memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
 }
 LabLiveVideo *lab_live_create(void) {
@@ -436,6 +440,7 @@ LabLiveVideo *lab_live_create(void) {
     return v;
 }
 void lab_live_set_pts(LabLiveVideo *v,uint64_t pts) { if(v)v->inputPts=pts; }
+void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inputLag=lagMs;v->inputLagValid=valid;} }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30)v->presentationFPS=fps;
 }
@@ -522,9 +527,25 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
            BGRA frames faster than the presentation budget. */
         uint64_t now=mach_absolute_time();
         unsigned limit=v->presentationFPS;
-        /* Conservative RX29 trial: reduce copy pressure, preserving
-           negotiated source FPS and every reference decode. */
+        /* Reduce expensive BGRA/UI copies during a persistent backlog.
+           Always decode reference pictures, never discard compressed input.
+           Hysteresis prevents oscillation on individual timestamp spikes. */
         if(limit>18)limit=18;
+        if(v->configWidth*v->configHeight>500000&&limit>15)limit=15;
+        if(v->inputLagValid&&v->inputLag>200){
+            v->earlyFrames=0;
+            if(v->lateFrames<3)v->lateFrames++;
+            if(v->lateFrames>=3&&!v->catchup){
+                v->catchup=1;v->copyBudget=0;
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupEntries++;pthread_mutex_unlock(&diagnosticMutex);
+            }
+        }else if(!v->inputLagValid||v->inputLag<80){
+            v->lateFrames=0;
+            if(v->earlyFrames<6)v->earlyFrames++;
+            if(v->earlyFrames>=6&&v->catchup){v->catchup=0;v->copyBudget=0;}
+        }else {v->lateFrames=v->earlyFrames=0;}
+        if(v->catchup&&limit>8)limit=8;
+        pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.copyFPS=limit;pthread_mutex_unlock(&diagnosticMutex);
         /* Accumulate time across skipped pictures. Allow modest arrival jitter,
            but cap credit at one frame and never catch up with a burst. */
         if(v->timebase.denom&&limit){
@@ -538,7 +559,9 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             v->lastCopyTick=now;
             if(v->copyBudget<period*0.75){
                 CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-                v->decoded++;lab_diag_event(LAB_COPY_SKIP,0);goto done;
+                v->decoded++;lab_diag_event(LAB_COPY_SKIP,0);
+                if(v->catchup){pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupSkips++;pthread_mutex_unlock(&diagnosticMutex);}
+                goto done;
             }
             v->copyBudget-=period;
         }

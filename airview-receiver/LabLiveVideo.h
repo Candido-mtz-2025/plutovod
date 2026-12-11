@@ -15,6 +15,7 @@ typedef struct LabLiveVideo LabLiveVideo;
 LabLiveVideo *lab_live_create(void);
 void lab_live_reset(LabLiveVideo *v,unsigned width,unsigned height);
 void lab_live_set_pts(LabLiveVideo *v,uint64_t pts);
+void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid);
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length);
 typedef struct { unsigned width,height,decoded,presented,dropped,errors; } LabVideoStats;
 void lab_live_flush(LabLiveVideo *v);
@@ -37,6 +38,7 @@ typedef struct {
     int resetType,connReason,lagMs,lagValid,workMs,peakWorkMs;
     int stage,lastResult;
     uint64_t presentPts,presentTick;
+    unsigned catchup,catchupEntries,catchupSkips,copyFPS;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

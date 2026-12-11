@@ -139,7 +139,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [pinToggle setTitle:@"Codigo: desligado" forState:UIControlStateNormal];
     [pinToggle addTarget:self action:@selector(togglePin:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:pinToggle];
-    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 20",@"540p / 24",@"720p / 30",nil]];
+    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 15",@"540p / 24",@"720p / 30",nil]];
     quality.frame=CGRectMake(12,134,window.bounds.size.width-24,40);
     quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     quality.selectedSegmentIndex=0;
@@ -187,6 +187,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     @synchronized(videoLock) {
         if(video&&!stopping) {
             lab_live_set_pts(video,data->ntp_time_local);
+            lab_live_set_input_lag(video,lag,valid);
             result=lab_live_push(video,data->data,(size_t)data->data_len);
             LabVideoStats st={0};lab_live_stats(video,&st);
             @synchronized(statsLock){snapshot=st;}
@@ -219,7 +220,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 29\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 30\nAguardando nova conexao.";
                     }
                 }
             });
@@ -254,7 +255,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 29";
+    const char *name="AirView Lab 30";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -291,7 +292,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     int widths[]={854,960,1280}, heights[]={480,540,720};
     NSInteger q=quality.selectedSegmentIndex;
     if(q<0||q>2)q=0;
-    const unsigned fps[]={20,24,30};
+    const unsigned fps[]={15,24,30};
     lab_live_set_presentation_limit(video,fps[q]);
     raop_set_plist(raop,"width",widths[q]);raop_set_plist(raop,"height",heights[q]);
     raop_set_plist(raop,"refreshRate",60);raop_set_plist(raop,"maxFPS",fps[q]);
@@ -309,7 +310,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 29\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 29\nSem codigo. Use somente em rede privada.";
+    status.text=sessionRequirePin?@"AirView Lab 30\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 30\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -346,6 +347,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             if(diagnosticLog && size>=0 && size<262144){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
+                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS);
                 lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);

@@ -18,7 +18,9 @@ static AudioQueueBufferRef buffers[SLOTS];
 static unsigned used[SLOTS];
 static unsigned seen_generation,queued,started,failed,created;
 static unsigned recovery_attempts,recoveries,stalls,watch_done,watch_rx;
-static uint64_t watch_tick,retry_tick;
+static uint64_t watch_tick,retry_tick,last_packet_tick,query_tick;
+static unsigned gaps,stopped_checks,hardware_running;
+static OSStatus running_status,volume_status;
 static mach_timebase_info_data_t audio_timebase;
 static double elapsed_seconds(uint64_t now,uint64_t then) {
     if(!then||now<then||!audio_timebase.denom)return 0;
@@ -51,7 +53,8 @@ void lab_audio_begin(void) {
     pthread_mutex_unlock(&lock);
     seen_generation=0;failed=created=0;
     recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
-    watch_tick=retry_tick=0;mach_timebase_info(&audio_timebase);
+    watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
+    gaps=stopped_checks=hardware_running=0;running_status=volume_status=0;
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
 void lab_audio_end(void) {
@@ -63,12 +66,12 @@ void lab_audio_end(void) {
 }
 void lab_audio_format(unsigned ct,unsigned spf) {
     pthread_mutex_lock(&lock);
-    if(active){format_ct=ct;format_spf=spf;head=count=0;generation++;}
+    if(active){format_ct=ct;format_spf=spf;head=count=0;last_packet_tick=0;generation++;}
     pthread_mutex_unlock(&lock);
 }
 void lab_audio_flush(void) {
     pthread_mutex_lock(&lock);
-    if(active){head=count=0;generation++;}
+    if(active){head=count=0;last_packet_tick=0;generation++;}
     pthread_mutex_unlock(&lock);
 }
 void lab_audio_receive(unsigned ct,const void *bytes,size_t len) {
@@ -76,6 +79,11 @@ void lab_audio_receive(unsigned ct,const void *bytes,size_t len) {
     if(!active||ct!=8||format_ct!=8){pthread_mutex_unlock(&lock);return;}
     received++;
     if(!bytes||!len||len>PACKET_MAX){dropped++;pthread_mutex_unlock(&lock);return;}
+    uint64_t now=mach_absolute_time();
+    if(last_packet_tick&&elapsed_seconds(now,last_packet_tick)>=0.75){
+        dropped+=count;head=count=0;generation++;gaps++;
+    }
+    last_packet_tick=now;
     if(count==RING_COUNT){head=(head+1)%RING_COUNT;count--;dropped++;}
     Packet *p=&ring[(head+count)%RING_COUNT];
     p->size=(unsigned)len;memcpy(p->bytes,bytes,len);count++;
@@ -98,11 +106,11 @@ static int open_queue(unsigned spf) {
         session_status=AudioSessionInitialize(NULL,NULL,NULL,NULL);
         if(session_status==0)session_initialized=1;
     }
-    if(session_initialized&&!session_active){
+    if(session_initialized){
         UInt32 category=kAudioSessionCategory_MediaPlayback;
         session_status=AudioSessionSetProperty(kAudioSessionProperty_AudioCategory,sizeof(category),&category);
         if(!session_status)session_status=AudioSessionSetActive(1);
-        if(!session_status)session_active=1;
+        session_active=(session_status==0);
     }
     memset(&fmt,0,sizeof(fmt));
     fmt.mSampleRate=44100;fmt.mFormatID=kAudioFormatMPEG4AAC_ELD;
@@ -128,9 +136,19 @@ void lab_audio_pump(void) {
     if(g!=seen_generation){
         dispose_queue();seen_generation=g;failed=0;
         recovery_attempts=0;retry_tick=0;watch_tick=now;watch_done=done;watch_rx=rx;
+        query_tick=0;stopped_checks=hardware_running=0;running_status=volume_status=0;
         create_status=cookie_status=enqueue_status=start_status=0;
     }
     if(ct!=8)return;
+    if(queue&&started&&(!query_tick||elapsed_seconds(now,query_tick)>=1.0)){
+        UInt32 running=0,size=sizeof(running);
+        running_status=AudioQueueGetProperty(queue,kAudioQueueProperty_IsRunning,&running,&size);
+        hardware_running=running;query_tick=now;
+        if(!running_status&&!running&&rx!=watch_rx)stopped_checks++;else stopped_checks=0;
+        if(stopped_checks>=2&&recovery_attempts<2){
+            stalls++;dispose_queue();failed=1;retry_tick=now;stopped_checks=0;
+        }
+    }
     /* Recover only when traffic is demonstrably continuing. Never restart
        video or the network session for an audio-only issue. */
     if(!started||done!=watch_done||!watch_tick){
@@ -154,7 +172,7 @@ void lab_audio_pump(void) {
         if(!open_queue(spf)){failed=1;retry_tick=now;return;}
     }
     q=queue;
-    AudioQueueSetParameter(q,kAudioQueueParam_Volume,db<=-144?0.0f:powf(10.0f,db/20.0f));
+    volume_status=AudioQueueSetParameter(q,kAudioQueueParam_Volume,db<=-144?0.0f:powf(10.0f,db/20.0f));
     for(i=0;i<SLOTS;i++){
         AudioStreamPacketDescription desc[GROUP]; unsigned off=0;
         pthread_mutex_lock(&lock);
@@ -180,10 +198,10 @@ void lab_audio_pump(void) {
     }
 }
 void lab_audio_log(FILE *out) {
-    unsigned n,r,d,done,ct,spf;float db;
+    unsigned n,r,d,done,ct,spf,gap_count;float db;
     pthread_mutex_lock(&lock);
-    n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;
+    n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;gap_count=gaps;
     pthread_mutex_unlock(&lock);
-    fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d aqStall=%u aqRecover=%u aqRetry=%u\n",
-        ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db,stalls,recoveries,recovery_attempts);
+    fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d aqStall=%u aqRecover=%u aqRetry=%u aqGap=%u aqHW=%u aqHWStatus=%d aqVolStatus=%d\n",
+        ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db,stalls,recoveries,recovery_attempts,gap_count,hardware_running,(int)running_status,(int)volume_status);
 }

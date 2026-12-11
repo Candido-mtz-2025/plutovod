@@ -10,6 +10,7 @@
 #include <string.h>
 #include "LabLiveVideo.h"
 #include "avc_bridge.h"
+#include "LabAutoCrop.h"
 
 static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
 static LabDiag diagnostic;
@@ -95,8 +96,9 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 @interface LabZoomViewport : UIView {
     UIImageView *imageView;
     CGFloat zoom;
+    CGSize inset,imageSize;
 }
--(void)setPicture:(UIImage *)image;
+-(void)setPicture:(UIImage *)image inset:(CGSize)value;
 -(void)setZoom:(CGFloat)value;
 -(CGFloat)zoom;
 @end
@@ -114,11 +116,19 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)layoutSubviews {
     [super layoutSubviews];
     CGRect b=self.bounds;
-    CGFloat w=b.size.width,h=b.size.height;
-    w*=zoom;h*=zoom;
+    if(imageSize.width<=0||imageSize.height<=0){imageView.frame=b;return;}
+    CGFloat usefulW=imageSize.width-2*inset.width,usefulH=imageSize.height-2*inset.height;
+    if(usefulW<=0||usefulH<=0){usefulW=imageSize.width;usefulH=imageSize.height;}
+    CGFloat scale=MIN(b.size.width/usefulW,b.size.height/usefulH)*zoom;
+    CGFloat w=imageSize.width*scale,h=imageSize.height*scale;
     imageView.frame=CGRectMake(CGRectGetMidX(b)-w/2,CGRectGetMidY(b)-h/2,w,h);
 }
--(void)setPicture:(UIImage *)image { imageView.image=image; }
+-(void)setPicture:(UIImage *)image inset:(CGSize)value {
+    if(!CGSizeEqualToSize(imageSize,image.size)||!CGSizeEqualToSize(inset,value)){
+        imageSize=image.size;inset=value;[self setNeedsLayout];
+    }
+    imageView.image=image;
+}
 -(void)setZoom:(CGFloat)value { zoom=MAX(1.0,MIN(3.0,value));[self setNeedsLayout]; }
 -(CGFloat)zoom { return zoom; }
 -(void)dealloc { [imageView release];[super dealloc]; }
@@ -129,12 +139,13 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     UIButton *audioButton,*exitButton;
     NSTimer *controlsTimer;
     UIImage *pending;
+    CGSize pendingInset;
     NSTimer *presentTimer;
     BOOL timerRequested,closed,full;
     unsigned presented,dropped;
     unsigned epoch;
 }
--(void)submit:(UIImage *)image;
+-(void)submit:(UIImage *)image inset:(CGSize)value;
 -(void)presentTick:(NSTimer *)timer;
 -(void)clear;
 -(void)close;
@@ -151,11 +162,11 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
--(void)submit:(UIImage *)image {
+-(void)submit:(UIImage *)image inset:(CGSize)value {
     @synchronized(self) {
         if(closed)return;
         if(pending)dropped++;
-        [pending release];pending=[image retain];
+        [pending release];pending=[image retain];pendingInset=value;
         if(timerRequested)return;
         timerRequested=YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -172,10 +183,11 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
 -(void)presentTick:(NSTimer *)timer {
     (void)timer;
     UIImage *next=nil;
+    CGSize nextInset=CGSizeZero;
     unsigned token;
     @synchronized(self) {
         if(closed)return;
-        token=epoch;next=pending;pending=nil; /* transfer ownership */
+        token=epoch;next=pending;nextInset=pendingInset;pending=nil; /* transfer ownership */
     }
     if(!next)return;
     BOOL current;
@@ -212,7 +224,7 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
                 [view addSubview:exitButton];exitButton.hidden=YES;
                 [host addSubview:view];full=NO;
             }
-            [view setPicture:next];
+            [view setPicture:next inset:nextInset];
             lab_diag_event(LAB_PRESENT,0);
             @synchronized(self){presented++;}
         }
@@ -314,7 +326,9 @@ struct LabLiveVideo {
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
     uint64_t sessionFrames;
-    uint64_t lastCopyTick;
+    uint64_t lastCopyTick,lastCropTick;
+    LabInset crop,candidateCrop;
+    unsigned cropMatches,cropWidth,cropHeight;
     unsigned presentationFPS;
     mach_timebase_info_data_t timebase;
     CFTypeRef session;
@@ -332,14 +346,37 @@ static void Output(void *ctx,CFDictionaryRef info,OSStatus status,UInt32 flags,C
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     if(!status && image) v->pixel=CVPixelBufferRetain((CVPixelBufferRef)image);
 }
-static UIImage *ImageFromPixel(CVPixelBufferRef p) {
+static unsigned crop_distance(unsigned a,unsigned b){return a>b?a-b:b-a;}
+static void UpdateCrop(LabLiveVideo *v,const uint8_t *base,size_t stride,unsigned w,unsigned h,uint64_t now) {
+    if(v->cropWidth!=w||v->cropHeight!=h){
+        v->cropWidth=w;v->cropHeight=h;v->cropMatches=0;v->lastCropTick=0;
+        v->crop=(LabInset){0,0};v->candidateCrop=v->crop;
+    }
+    if(v->lastCropTick&&v->timebase.denom&&
+       (double)(now-v->lastCropTick)*v->timebase.numer/v->timebase.denom<500000000.0)return;
+    v->lastCropTick=now;
+    LabInset found=lab_crop_detect(base,stride,w,h);
+    if(found.x<v->crop.x||found.y<v->crop.y||(!found.x&&!found.y))v->crop=(LabInset){0,0};
+    if(!found.x&&!found.y){v->cropMatches=0;v->candidateCrop=found;return;}
+    if(crop_distance(found.x,v->candidateCrop.x)>4||crop_distance(found.y,v->candidateCrop.y)>4){
+        v->candidateCrop=found;v->cropMatches=1;
+    }else{
+        if(found.x<v->candidateCrop.x)v->candidateCrop.x=found.x;
+        if(found.y<v->candidateCrop.y)v->candidateCrop.y=found.y;
+        if(v->cropMatches<3)v->cropMatches++;
+    }
+    if(v->cropMatches>=3)v->crop=v->candidateCrop;
+}
+static UIImage *ImageFromPixel(LabLiveVideo *v,CVPixelBufferRef p,uint64_t now) {
     if(!p || CVPixelBufferGetPixelFormatType(p)!=kCVPixelFormatType_32BGRA) return nil;
     if(CVPixelBufferLockBaseAddress(p,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) return nil;
     size_t w=CVPixelBufferGetWidth(p),h=CVPixelBufferGetHeight(p),stride=CVPixelBufferGetBytesPerRow(p);
     void *base=CVPixelBufferGetBaseAddress(p);
     CFDataRef data=NULL;
-    if(base && lab_live_size_allowed(w,h) && stride>=4*w && stride<=8192)
+    if(base && lab_live_size_allowed(w,h) && stride>=4*w && stride<=8192){
+        UpdateCrop(v,base,stride,(unsigned)w,(unsigned)h,now);
         data=CFDataCreate(NULL,base,stride*h);
+    }
     CVPixelBufferUnlockBaseAddress(p,kCVPixelBufferLock_ReadOnly);
     if(!data) return nil;
     CGDataProviderRef provider=CGDataProviderCreateWithCFData(data);
@@ -359,7 +396,8 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=0;
+    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;
+    v->crop=(LabInset){0,0};v->candidateCrop=v->crop;v->cropMatches=v->cropWidth=v->cropHeight=0;
 }
 LabLiveVideo *lab_live_create(void) {
     LabLiveVideo *v=calloc(1,sizeof(*v));
@@ -478,9 +516,9 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         }
         v->lastCopyTick=now;
         lab_diag_event(LAB_COPY,0);
-        UIImage *im=ImageFromPixel(v->pixel);
+        UIImage *im=ImageFromPixel(v,v->pixel,now);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im];}
+        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->crop.x,v->crop.y)];}
         else v->errors++;
     } else lab_diag_event(LAB_EMPTY,0);
     goto done;

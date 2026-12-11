@@ -36,4 +36,49 @@ static LabInset lab_crop_detect(const uint8_t *p,size_t stride,unsigned w,unsign
     if(r.x&&r.y){r.x=0;r.y=0;}
     return r;
 }
+/* Verify only the region actually hidden by a previously confirmed inset.
+ * A dark/ambiguous picture is not evidence that the framing changed. */
+static int lab_crop_line_content(const uint8_t *p,size_t stride,unsigned w,unsigned h,unsigned at,int vertical) {
+    unsigned n=vertical?h:w,bright=0;
+    for(unsigned i=1;i<=15;i++){
+        unsigned cross=(unsigned)((size_t)n*i/16);
+        unsigned x=vertical?at:cross,y=vertical?cross:at;
+        const uint8_t *q=p+(size_t)y*stride+4*x;
+        if(q[0]>48||q[1]>48||q[2]>48)bright++;
+    }
+    return bright>=3;
+}
+static int lab_crop_has_content(const uint8_t *p,size_t stride,unsigned w,unsigned h,LabInset crop) {
+    if(!p||w<96||h<96||stride<4*(size_t)w)return 0;
+    int vertical=crop.x!=0;
+    unsigned inset=vertical?crop.x:crop.y,n=vertical?w:h;
+    if(!inset||inset>=n/2)return 0;
+    unsigned positions[]={inset/4,inset/2,inset-1};
+    for(unsigned i=0;i<3;i++){
+        unsigned at=positions[i];
+        if(lab_crop_line_content(p,stride,w,h,at,vertical)||
+           lab_crop_line_content(p,stride,w,h,n-1-at,vertical))return 1;
+    }
+    return 0;
+}
+typedef struct { LabInset active,candidate; unsigned matches,conflicts,cooldown; } LabCropState;
+static unsigned lab_crop_distance(unsigned a,unsigned b){return a>b?a-b:b-a;}
+static void lab_crop_update(LabCropState *s,LabInset found,int content) {
+    if(s->active.x||s->active.y){
+        if(!content){s->conflicts=0;return;}
+        if(++s->conflicts<2)return;
+        s->active=(LabInset){0,0};s->candidate=s->active;
+        s->matches=s->conflicts=0;s->cooldown=6;return;
+    }
+    if(s->cooldown){s->cooldown--;return;}
+    if(!found.x&&!found.y){s->matches=0;s->candidate=found;return;}
+    if(!s->matches||lab_crop_distance(found.x,s->candidate.x)>4||lab_crop_distance(found.y,s->candidate.y)>4){
+        s->candidate=found;s->matches=1;
+    }else{
+        if(found.x<s->candidate.x)s->candidate.x=found.x;
+        if(found.y<s->candidate.y)s->candidate.y=found.y;
+        if(s->matches<3)s->matches++;
+    }
+    if(s->matches>=3){s->active=s->candidate;s->conflicts=0;}
+}
 #endif

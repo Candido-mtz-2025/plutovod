@@ -333,8 +333,8 @@ struct LabLiveVideo {
     uint64_t sessionFrames,inputPts;
     uint64_t lastCopyTick,lastCropTick;
     double copyBudget;
-    LabInset crop,candidateCrop;
-    unsigned cropMatches,cropWidth,cropHeight;
+    LabCropState cropState;
+    unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
     mach_timebase_info_data_t timebase;
     CFTypeRef session;
@@ -352,26 +352,22 @@ static void Output(void *ctx,CFDictionaryRef info,OSStatus status,UInt32 flags,C
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     if(!status && image) v->pixel=CVPixelBufferRetain((CVPixelBufferRef)image);
 }
-static unsigned crop_distance(unsigned a,unsigned b){return a>b?a-b:b-a;}
 static void UpdateCrop(LabLiveVideo *v,const uint8_t *base,size_t stride,unsigned w,unsigned h,uint64_t now) {
     if(v->cropWidth!=w||v->cropHeight!=h){
-        v->cropWidth=w;v->cropHeight=h;v->cropMatches=0;v->lastCropTick=0;
-        v->crop=(LabInset){0,0};v->candidateCrop=v->crop;
+        v->cropWidth=w;v->cropHeight=h;v->lastCropTick=0;
+        memset(&v->cropState,0,sizeof(v->cropState));
     }
     if(v->lastCropTick&&v->timebase.denom&&
        (double)(now-v->lastCropTick)*v->timebase.numer/v->timebase.denom<500000000.0)return;
     v->lastCropTick=now;
-    LabInset found=lab_crop_detect(base,stride,w,h);
-    if(found.x<v->crop.x||found.y<v->crop.y||(!found.x&&!found.y))v->crop=(LabInset){0,0};
-    if(!found.x&&!found.y){v->cropMatches=0;v->candidateCrop=found;return;}
-    if(crop_distance(found.x,v->candidateCrop.x)>4||crop_distance(found.y,v->candidateCrop.y)>4){
-        v->candidateCrop=found;v->cropMatches=1;
-    }else{
-        if(found.x<v->candidateCrop.x)v->candidateCrop.x=found.x;
-        if(found.y<v->candidateCrop.y)v->candidateCrop.y=found.y;
-        if(v->cropMatches<3)v->cropMatches++;
-    }
-    if(v->cropMatches>=3)v->crop=v->candidateCrop;
+    LabCropState *s=&v->cropState;
+    LabInset found={0,0};
+    int content=0;
+    /* Once locked, use only the cheap hidden-edge check rather than
+       redetecting all bars on every sampled scene. */
+    if(s->active.x||s->active.y)content=lab_crop_has_content(base,stride,w,h,s->active);
+    else if(!s->cooldown)found=lab_crop_detect(base,stride,w,h);
+    lab_crop_update(s,found,content);
 }
 static UIImage *ImageFromPixel(LabLiveVideo *v,CVPixelBufferRef p,uint64_t now) {
     if(!p || CVPixelBufferGetPixelFormatType(p)!=kCVPixelFormatType_32BGRA) return nil;
@@ -403,7 +399,7 @@ static void ResetSession(LabLiveVideo *v) {
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
-    v->crop=(LabInset){0,0};v->candidateCrop=v->crop;v->cropMatches=v->cropWidth=v->cropHeight=0;
+    memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
 }
 LabLiveVideo *lab_live_create(void) {
     LabLiveVideo *v=calloc(1,sizeof(*v));
@@ -534,7 +530,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         lab_diag_event(LAB_COPY,0);
         UIImage *im=ImageFromPixel(v,v->pixel,now);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->crop.x,v->crop.y) pts:v->inputPts];}
+        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->cropState.active.x,v->cropState.active.y) pts:v->inputPts];}
         else v->errors++;
     } else lab_diag_event(LAB_EMPTY,0);
     goto done;

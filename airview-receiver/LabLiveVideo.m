@@ -184,7 +184,19 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 @end
 @implementation LabLiveSurface
 -(void)setDelayMs:(unsigned)ms {
-    @synchronized(self){delayMs=(ms==60||ms==120)?ms:0;mach_timebase_info(&holdTimebase);}
+    @synchronized(self){
+        unsigned selected=(ms==60||ms==120)?ms:0;
+        if(selected==delayMs)return;
+        /* A live adjustment discards only unpresented images. Do not
+           reset the decoder, disconnect the sender or restart audio. */
+        if(pending){[pending release];pending=nil;dropped++;}
+        dropped+=heldCount;
+        [self discardHeld];
+        delayMs=selected;mach_timebase_info(&holdTimebase);
+        pthread_mutex_lock(&diagnosticMutex);
+        diagnostic.videoDelay=delayMs;diagnostic.videoHoldMs=0;diagnostic.videoQueue=0;
+        pthread_mutex_unlock(&diagnosticMutex);
+    }
 }
 -(void)discardHeld {
     @synchronized(self){

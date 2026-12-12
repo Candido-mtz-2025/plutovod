@@ -9,8 +9,12 @@ enum { PACKET_MAX=2048, RING_COUNT=64, GROUP=4, SLOTS=8 };
 typedef struct { unsigned size; uint64_t pts,arrival; unsigned char bytes[PACKET_MAX]; } Packet;
 /* Diagnostic-only mapping of enqueued sample positions to sender timestamps. */
 enum { MAP_COUNT=64, GROUP_FRAMES=GROUP*480 };
-typedef struct { uint64_t group,pts; unsigned valid; } ClockMap;
+typedef struct { uint64_t group,pts; double start; unsigned valid; } ClockMap;
 static ClockMap clockMap[MAP_COUNT];
+static unsigned timedMaps,timedMissing,timedFallback,timedDisabled;
+static OSStatus timedStatus;
+static double lastActualStart;
+static unsigned lastActualFlags;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static Packet ring[RING_COUNT];
 static unsigned head,count,generation,format_ct,format_spf,active,received,dropped,returned;
@@ -53,6 +57,7 @@ static void dispose_queue(void) {
     if(old){if(timeline)AudioQueueDisposeTimeline(old,timeline);AudioQueueStop(old,1);AudioQueueDispose(old,1);}
     timeline=NULL;timeline_status=0;lastEnqueuedPts=0;
     started=0;queued=0;memset(clockMap,0,sizeof(clockMap));
+    lastActualStart=-1;lastActualFlags=0;
 }
 void lab_audio_begin(void) {
     dispose_queue();
@@ -61,6 +66,7 @@ void lab_audio_begin(void) {
     format_ct=format_spf=0;volume_db=-18.0f;generation++;
     pthread_mutex_unlock(&lock);
     seen_generation=0;failed=created=0;delay_ms=delay_waits=0;
+    timedMaps=timedMissing=timedFallback=timedDisabled=0;timedStatus=0;
     recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
     watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
     gaps=stopped_checks=hardware_running=0;running_status=volume_status=0;
@@ -209,9 +215,25 @@ void lab_audio_pump(void) {
         }
         b->mAudioDataByteSize=off;used[i]=1;
         pthread_mutex_unlock(&lock);
-        enqueue_status=AudioQueueEnqueueBuffer(q,b,GROUP,desc);
+        /* Request the actual playback sample position without specifying a
+           start time, trimming frames, or changing queue parameters. */
+        AudioTimeStamp actual;memset(&actual,0,sizeof(actual));
+        if(!timedDisabled){
+            timedStatus=AudioQueueEnqueueBufferWithParameters(q,b,GROUP,desc,0,0,0,NULL,NULL,&actual);
+            enqueue_status=timedStatus;
+            if(timedStatus){
+                /* Do not retry the same buffer: recover via existing path
+                   and use the original enqueue API for this session. */
+                timedDisabled=1;timedFallback++;
+            }
+        }else enqueue_status=AudioQueueEnqueueBuffer(q,b,GROUP,desc);
         if(enqueue_status){failed=1;retry_tick=now;dispose_queue();return;}
-        clockMap[queued%MAP_COUNT]=(ClockMap){queued,firstPts,mapValid};
+        lastActualFlags=(unsigned)actual.mFlags;
+        unsigned actualValid=!timedDisabled&&(actual.mFlags&kAudioTimeStampSampleTimeValid)&&
+            isfinite(actual.mSampleTime)&&actual.mSampleTime>=0;
+        lastActualStart=actualValid?actual.mSampleTime:-1;
+        if(actualValid)timedMaps++;else timedMissing++;
+        clockMap[queued%MAP_COUNT]=(ClockMap){queued,firstPts,lastActualStart,mapValid&&actualValid};
         lastEnqueuedPts=mapValid?firstPts+(uint64_t)((GROUP-1)*480.0*1e9/44100.0):0;
         queued++;
     }
@@ -234,13 +256,26 @@ void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
     if(queue&&started&&gen==seen_generation){
         status=AudioQueueGetCurrentTime(queue,timeline,&stamp,&discontinuity);
         if(!status&&(stamp.mFlags&kAudioTimeStampSampleTimeValid)&&isfinite(stamp.mSampleTime))sample=stamp.mSampleTime;
-        if(!status&&!discontinuity&&sample>=0&&sample<(double)queued*GROUP_FRAMES){
-            uint64_t g=(uint64_t)(sample/GROUP_FRAMES);
-            ClockMap m=clockMap[g%MAP_COUNT];clockGroup=g;mapValid=m.valid&&m.group==g;
-            if(m.valid&&m.group==g&&videoPts&&videoTick&&age<0.2){
-                double audioPts=(double)m.pts+(sample-(double)g*GROUP_FRAMES)*1e9/44100.0;
-                double diff=(audioPts-(double)videoPts)/1e6;
-                if(fabs(diff)<2000){av=(int)diff;valid=1;}
+        if(discontinuity)memset(clockMap,0,sizeof(clockMap));
+        if(!status&&!discontinuity&&sample>=0){
+            ClockMap match={0,0,0,0};unsigned matches=0;
+            unsigned available=queued<MAP_COUNT?queued:MAP_COUNT;
+            for(unsigned k=0;k<available;k++){
+                uint64_t g=(uint64_t)queued-1-k;
+                ClockMap m=clockMap[g%MAP_COUNT];
+                if(m.valid&&m.group==g&&sample>=m.start&&sample<m.start+GROUP_FRAMES){
+                    match=m;matches++;
+                }
+            }
+            /* No extrapolation through gaps, invalid starts or overlapping
+               ranges. An unmatched clock is not evidence of zero delay. */
+            mapValid=matches==1;
+            if(mapValid){clockGroup=match.group;
+                if(videoPts&&videoTick&&age<0.2){
+                    double audioPts=(double)match.pts+(sample-match.start)*1e9/44100.0;
+                    double diff=(audioPts-(double)videoPts)/1e6;
+                    if(fabs(diff)<2000){av=(int)diff;valid=1;}
+                }
             }
         }
     }
@@ -248,7 +283,7 @@ void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
         double d=((double)lastEnqueuedPts-(double)videoPts)/1e6;
         if(fabs(d)<2000){feed=(int)d;feedValid=1;}
     }
-    fprintf(out," syncDelay=%u syncWaits=%u",delay_ms,delay_waits);
+    fprintf(out," syncDelay=%u syncWaits=%u aqActualMaps=%u aqActualMissing=%u aqActualFallback=%u aqActualStatus=%d aqActualFlags=%u aqActualStart=%.0f aqNominalEnd=%.0f",delay_ms,delay_waits,timedMaps,timedMissing,timedFallback,(int)timedStatus,lastActualFlags,lastActualStart,(double)queued*GROUP_FRAMES);
     fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
         av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));
 }

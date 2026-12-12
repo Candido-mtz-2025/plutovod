@@ -40,6 +40,7 @@ typedef struct {
     uint64_t presentPts,presentTick;
     unsigned catchup,catchupEntries,catchupSkips,copyFPS;
     unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
+    unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <QuartzCore/CADisplayLink.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -160,12 +161,14 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     unsigned heldCount,delayMs;
     mach_timebase_info_data_t holdTimebase;
     NSTimer *presentTimer;
+    CADisplayLink *presentLink;
+    mach_timebase_info_data_t presentTimebase;
     BOOL timerRequested,closed,full;
     unsigned presented,dropped;
     unsigned epoch;
 }
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts;
--(void)presentTick:(NSTimer *)timer;
+-(void)presentTick:(id)timer;
 -(void)setDelayMs:(unsigned)ms;
 -(void)discardHeld;
 -(void)clear;
@@ -224,15 +227,25 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
         dispatch_async(dispatch_get_main_queue(), ^{
             @synchronized(self) {
                 if(closed)return;
-                if(!presentTimer){
-                    presentTimer=[[NSTimer timerWithTimeInterval:1.0/30.0 target:self selector:@selector(presentTick:) userInfo:nil repeats:YES] retain];
-                    [[NSRunLoop mainRunLoop] addTimer:presentTimer forMode:NSRunLoopCommonModes];
+                if(!presentLink&&!presentTimer){
+                    mach_timebase_info(&presentTimebase);
+                    /* Check eligibility at each refresh, not on an unrelated
+                       33ms timer. Empty ticks do no image or decoder work. */
+                    presentLink=[[CADisplayLink displayLinkWithTarget:self selector:@selector(presentTick:)] retain];
+                    if(presentLink){
+                        presentLink.frameInterval=1;
+                        [presentLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+                    }else{
+                        presentTimer=[[NSTimer timerWithTimeInterval:1.0/30.0 target:self selector:@selector(presentTick:) userInfo:nil repeats:YES] retain];
+                        [[NSRunLoop mainRunLoop] addTimer:presentTimer forMode:NSRunLoopCommonModes];
+                    }
+                    pthread_mutex_lock(&diagnosticMutex);diagnostic.presentDriver=presentLink?1:0;pthread_mutex_unlock(&diagnosticMutex);
                 }
             }
         });
     }
 }
--(void)presentTick:(NSTimer *)timer {
+-(void)presentTick:(id)timer {
     (void)timer;
     UIImage *next=nil;
     CGSize nextInset=CGSizeZero;
@@ -295,7 +308,17 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
             }
             [view setPicture:next inset:nextInset];
             pthread_mutex_lock(&diagnosticMutex);
-            diagnostic.presented++;diagnostic.presentPts=nextPts;diagnostic.presentTick=mach_absolute_time();
+            uint64_t tick=mach_absolute_time();
+            if(diagnostic.presentTick&&tick>=diagnostic.presentTick&&presentTimebase.denom){
+                double ms=(double)(tick-diagnostic.presentTick)*presentTimebase.numer/presentTimebase.denom/1e6;
+                /* Ignore long intentional idle intervals for pacing stats. */
+                if(ms<1000.0){
+                    diagnostic.presentGapMs=(unsigned)ms;
+                    if(diagnostic.presentGapMs>diagnostic.presentGapPeakMs)diagnostic.presentGapPeakMs=diagnostic.presentGapMs;
+                    if(ms>=150.0)diagnostic.presentStutters++;
+                }
+            }
+            diagnostic.presented++;diagnostic.presentPts=nextPts;diagnostic.presentTick=tick;
             pthread_mutex_unlock(&diagnosticMutex);
             @synchronized(self){presented++;}
         }
@@ -385,6 +408,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     [self clear];
     dispatch_async(dispatch_get_main_queue(), ^{
         [self cancelControlsTimer];
+        [presentLink invalidate];[presentLink release];presentLink=nil;
         [presentTimer invalidate];[presentTimer release];presentTimer=nil;
     });
 }

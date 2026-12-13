@@ -247,7 +247,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 38\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 39\nAguardando nova conexao.";
                     }
                 }
             });
@@ -284,7 +284,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 38";
+    const char *name="AirView Lab 39";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -340,7 +340,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;videoSync.enabled=YES;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 38\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 38\nSem codigo. Use somente em rede privada.";
+    status.text=sessionRequirePin?@"AirView Lab 39\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 39\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -377,7 +377,9 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             if(diagnosticLog && size>=0 && size<262144){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
-                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS);
+                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS);
+                unsigned dc=d.decodeSamples-lastDiag.decodeSamples,cc=d.copySamples-lastDiag.copySamples;
+                fprintf(diagnosticLog," decodeUs=%u copyUs=%u decodeAvgUs=%u copyAvgUs=%u copyBytes=%u sourceBytes=%u",d.decodeUs,d.copyUs,dc?(unsigned)((d.decodeTotalUs-lastDiag.decodeTotalUs)/dc):0,cc?(unsigned)((d.copyTotalUs-lastDiag.copyTotalUs)/cc):0,d.copyBytes,d.sourceBytes);
                 fprintf(diagnosticLog," videoDelay=%u videoHoldMs=%u videoQueue=%u videoOverflow=%u",d.videoDelay,d.videoHoldMs,d.videoQueue,d.videoOverflow);
                 fprintf(diagnosticLog," presentDriver=%u presentGapMs=%u presentGapPeakMs=%u presentStutters=%u",d.presentDriver,d.presentGapMs,d.presentGapPeakMs,d.presentStutters);
                 lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);

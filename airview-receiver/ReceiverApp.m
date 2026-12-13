@@ -145,7 +145,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [pinToggle setTitle:@"Codigo: desligado" forState:UIControlStateNormal];
     [pinToggle addTarget:self action:@selector(togglePin:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:pinToggle];
-    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 15",@"480p / 18",@"720p / 30",nil]];
+    quality=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"480p / 15",@"480p / 18",@"480p / 20",@"720p / 30",nil]];
     quality.frame=CGRectMake(12,134,window.bounds.size.width-254,40);
     quality.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     quality.selectedSegmentIndex=0;
@@ -232,7 +232,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 36\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 37\nAguardando nova conexao.";
                     }
                 }
             });
@@ -269,7 +269,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 36";
+    const char *name="AirView Lab 37";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -303,10 +303,10 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     chmod(keyfile,0600);
     raop_set_log_callback(raop,receiver_log,NULL);
     raop_set_log_level(raop,7);
-    int widths[]={854,854,1280}, heights[]={480,480,720};
+    int widths[]={854,854,854,1280}, heights[]={480,480,480,720};
     NSInteger q=quality.selectedSegmentIndex;
-    if(q<0||q>2)q=0;
-    const unsigned fps[]={15,18,30};
+    if(q<0||q>3)q=0;
+    const unsigned fps[]={15,18,20,30};
     lab_live_set_presentation_limit(video,fps[q]);
     lab_live_set_video_delay(video,syncChoice==1?60:syncChoice==2?120:0);
     raop_set_plist(raop,"width",widths[q]);raop_set_plist(raop,"height",heights[q]);
@@ -325,7 +325,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;videoSync.enabled=YES;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 36\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 36\nSem codigo. Use somente em rede privada.";
+    status.text=sessionRequirePin?@"AirView Lab 37\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 37\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }

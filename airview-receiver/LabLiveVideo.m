@@ -483,7 +483,7 @@ struct LabLiveVideo {
     uint64_t lastCopyTick,lastCropTick;
     double copyBudget;
     int inputLag,inputLagValid;
-    unsigned catchup,lateFrames,earlyFrames,severeFrames;
+    unsigned catchup,lateFrames,earlyFrames;
     LabCropState cropState;
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
@@ -493,7 +493,6 @@ struct LabLiveVideo {
     CreateFn create; DecodeFn decode; WaitFn wait; InvalidateFn invalidate; FormatFn format;
     LabLiveSurface *surface;
     CVPixelBufferRef pixel;
-    CGColorSpaceRef rgb;
     OSStatus callbackStatus;
 };
 
@@ -521,9 +520,6 @@ static void UpdateCrop(LabLiveVideo *v,const uint8_t *base,size_t stride,unsigne
     else if(!s->cooldown)found=lab_crop_detect(base,stride,w,h);
     lab_crop_update(s,found,content);
 }
-static void ReleasePictureBytes(void *info,const void *data,size_t size) {
-    (void)info;(void)size;free((void *)data);
-}
 static unsigned ElapsedUs(LabLiveVideo *v,uint64_t start) {
     uint64_t end=mach_absolute_time();
     if(end<start||!v->timebase.denom)return 0;
@@ -534,34 +530,24 @@ static UIImage *ImageFromPixel(LabLiveVideo *v,CVPixelBufferRef p,uint64_t now) 
     if(!p || CVPixelBufferGetPixelFormatType(p)!=kCVPixelFormatType_32BGRA) return nil;
     if(CVPixelBufferLockBaseAddress(p,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) return nil;
     size_t w=CVPixelBufferGetWidth(p),h=CVPixelBufferGetHeight(p),stride=CVPixelBufferGetBytesPerRow(p);
-    const uint8_t *base=CVPixelBufferGetBaseAddress(p);
-    uint8_t *bytes=NULL;
-    size_t outW=0,outH=0,outStride=0,size=0;
+    void *base=CVPixelBufferGetBaseAddress(p);
+    CFDataRef data=NULL;
     if(base && lab_live_size_allowed(w,h) && stride>=4*w && stride<=8192){
         UpdateCrop(v,base,stride,(unsigned)w,(unsigned)h,now);
-        /* Physically remove only bars already accepted by the hysteresis.
-           No decoder buffers retained by UIKit; provider owns an independent
-           copy. Preserve pixel aspect and crop/zoom geometry. */
-        size_t x=v->cropState.active.x,y=v->cropState.active.y;
-        if(x>=w/2||y>=h/2){x=0;y=0;}
-        outW=w-2*x;outH=h-2*y;outStride=outW*4;size=outStride*outH;
-        bytes=malloc(size);
-        if(bytes){
-            if(!x&&!y&&stride==outStride)memcpy(bytes,base,size);
-            else for(size_t row=0;row<outH;row++)
-                memcpy(bytes+row*outStride,base+(row+y)*stride+4*x,outStride);
-        }
+        data=CFDataCreate(NULL,base,stride*h);
     }
     CVPixelBufferUnlockBaseAddress(p,kCVPixelBufferLock_ReadOnly);
-    if(!bytes)return nil;
-    CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,bytes,size,ReleasePictureBytes);
-    if(!provider){free(bytes);return nil;}
-    CGImageRef cg=v->rgb?CGImageCreate(outW,outH,8,32,outStride,v->rgb,kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst,provider,NULL,false,kCGRenderingIntentDefault):NULL;
+    if(!data) return nil;
+    CGDataProviderRef provider=CGDataProviderCreateWithCFData(data);
+    CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
+    CGImageRef cg=(provider&&rgb)?CGImageCreate(w,h,8,32,stride,rgb,kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst,provider,NULL,false,kCGRenderingIntentDefault):NULL;
     UIImage *im=cg?[UIImage imageWithCGImage:cg]:nil;
     if(cg)CGImageRelease(cg);
-    CGDataProviderRelease(provider);
+    if(rgb)CGColorSpaceRelease(rgb);
+    if(provider)CGDataProviderRelease(provider);
+    CFRelease(data);
     pthread_mutex_lock(&diagnosticMutex);
-    diagnostic.copyBytes=(unsigned)size;diagnostic.sourceBytes=(unsigned)(stride*h);
+    diagnostic.copyBytes=diagnostic.sourceBytes=(unsigned)(stride*h);
     pthread_mutex_unlock(&diagnosticMutex);
     return im;
 }
@@ -574,7 +560,7 @@ static void ResetSession(LabLiveVideo *v) {
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
-    v->catchup=v->lateFrames=v->earlyFrames=v->severeFrames=0;
+    v->catchup=v->lateFrames=v->earlyFrames=0;
     pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=0;pthread_mutex_unlock(&diagnosticMutex);
     memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
 }
@@ -593,8 +579,6 @@ LabLiveVideo *lab_live_create(void) {
     if(!v->create||!v->decode||!v->wait||!v->invalidate||!v->format){free(v);return NULL;}
     v->sampleBytes=malloc(LAB_AVC_MAX_PACKET+65536);
     if(!v->sampleBytes){free(v);return NULL;}
-    v->rgb=CGColorSpaceCreateDeviceRGB();
-    if(!v->rgb){free(v->sampleBytes);free(v);return NULL;}
     v->surface=[[LabLiveSurface alloc] init];
     v->waitingIDR=1;
     v->presentationFPS=20;
@@ -703,26 +687,19 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
            intermediate 20 FPS trial raises the large-frame copy ceiling. */
         if(limit>18&&v->presentationFPS!=20)limit=18;
         if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18&&v->presentationFPS!=20)limit=15;
-        /* Stage 1 preserves more motion; stage 2 retains the original
-           emergency ceiling when the input backlog is severe. */
-        if(v->inputLagValid&&v->inputLag>400){
-            if(v->severeFrames<3)v->severeFrames++;
-        }else v->severeFrames=0;
         if(v->inputLagValid&&v->inputLag>200){
             v->earlyFrames=0;
             if(v->lateFrames<3)v->lateFrames++;
             if(v->lateFrames>=3&&!v->catchup){
-                v->catchup=1;
+                v->catchup=1;v->copyBudget=0;
                 pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupEntries++;pthread_mutex_unlock(&diagnosticMutex);
             }
-            if(v->severeFrames>=3)v->catchup=2;
         }else if(!v->inputLagValid||v->inputLag<80){
             v->lateFrames=0;
             if(v->earlyFrames<6)v->earlyFrames++;
-            if(v->earlyFrames>=6&&v->catchup){v->catchup--;v->earlyFrames=0;}
+            if(v->earlyFrames>=6&&v->catchup){v->catchup=0;v->copyBudget=0;}
         }else {v->lateFrames=v->earlyFrames=0;}
-        if(v->catchup==1&&limit>12)limit=12;
-        if(v->catchup==2&&limit>8)limit=8;
+        if(v->catchup&&limit>8)limit=8;
         pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.copyFPS=limit;diagnostic.selectedFPS=v->presentationFPS;pthread_mutex_unlock(&diagnosticMutex);
         /* Accumulate time across skipped pictures. Allow modest arrival jitter,
            but cap credit at one frame and never catch up with a burst. */
@@ -749,7 +726,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         unsigned copyUs=ElapsedUs(v,copyStart);
         pthread_mutex_lock(&diagnosticMutex);diagnostic.copyUs=copyUs;diagnostic.copyTotalUs+=copyUs;diagnostic.copySamples++;pthread_mutex_unlock(&diagnosticMutex);
         CVPixelBufferRelease(v->pixel);v->pixel=NULL;
-        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeZero pts:v->inputPts];}
+        if(im){lab_diag_event(LAB_IMAGE,0);v->decoded++;v->pixelWidth=(unsigned)im.size.width;v->pixelHeight=(unsigned)im.size.height;[v->surface submit:im inset:CGSizeMake(v->cropState.active.x,v->cropState.active.y) pts:v->inputPts];}
         else v->errors++;
     } else lab_diag_event(LAB_EMPTY,0);
     goto done;
@@ -763,6 +740,5 @@ void lab_live_destroy(LabLiveVideo *v) {
     if(!v)return;
     ResetSession(v);
     [v->surface close];[v->surface release];
-    if(v->rgb)CGColorSpaceRelease(v->rgb);
     free(v->sampleBytes);free(v);
 }

@@ -313,8 +313,12 @@ static GLuint LabShader(GLenum type,const char *source) {
 -(CGFloat)zoom { return zoom; }
 -(void)dealloc { [gpuView release];[imageView release];[super dealloc]; }
 @end
-/* Three retained images maximum, reusing the already-created BGRA copy. */
-typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage;
+/* At most three queued frames, plus one main-thread in-flight frame.
+   Never duplicate a GPU pixel into a UIImage for the delay. */
+typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; CVPixelBufferRef pixel; } LabHeldImage;
+static void LabReleaseHeld(LabHeldImage f) {
+    [f.image release];if(f.pixel)CVPixelBufferRelease(f.pixel);
+}
 @interface LabLiveSurface : NSObject <UIGestureRecognizerDelegate> {
     LabZoomViewport *view;
     CGFloat pinchStart;
@@ -352,6 +356,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)changeLocalSync:(id)sender;
 -(void)updateFPSLabel;
 -(void)discardHeld;
+-(void)appendHeld:(LabHeldImage)frame;
 -(void)clear;
 -(void)close;
 -(void)toggleFull:(UITapGestureRecognizer *)tap;
@@ -368,14 +373,20 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 @end
 @implementation LabLiveSurface
 -(BOOL)wantsGPU {
-    @synchronized(self){return !closed&&!gpuDisabled&&!gpuManualCPU&&!delayMs;}
+    @synchronized(self){return !closed&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&(!delayMs||holdTimebase.denom);}
 }
 -(BOOL)submitPixel:(CVPixelBufferRef)pixel inset:(CGSize)value pts:(uint64_t)pts {
     @synchronized(self){
-        if(!pixel||closed||gpuDisabled||gpuManualCPU||delayMs)return NO;
-        if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;}
-        if(pending){[pending release];pending=nil;dropped++;}
-        pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;
+        if(!pixel||closed||gpuDisabled||gpuManualCPU||delayMs>60||(delayMs&&!holdTimebase.denom))return NO;
+        if(delayMs){
+            if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}
+            if(pending){[pending release];pending=nil;dropped++;}
+            [self appendHeld:(LabHeldImage){nil,value,pts,mach_absolute_time(),CVPixelBufferRetain(pixel)}];
+        }else{
+            if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;}
+            if(pending){[pending release];pending=nil;dropped++;}
+            pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;
+        }
         [self ensureDriver];return YES;
     }
 }
@@ -393,7 +404,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)togglePace:(id)sender {
     (void)sender;
     @synchronized(self){
-        if(selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&!delayMs){
+        if(selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60){
             paceEnabled=!paceEnabled;lastGPUVsync=0;
             pthread_mutex_lock(&diagnosticMutex);diagnostic.paceEnabled=paceEnabled?1:0;pthread_mutex_unlock(&diagnosticMutex);
         }
@@ -414,8 +425,9 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)changeLocalSync:(id)sender {
     (void)sender;
     NSInteger i=liveSync.selectedSegmentIndex;
-    if(i<0||i>2)return;
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveSync" object:[NSNumber numberWithUnsignedInt:(unsigned)i*60]];
+    if(i<0||i>3)return;
+    const unsigned delays[]={0,30,60,120};
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveSync" object:[NSNumber numberWithUnsignedInt:delays[i]]];
     [self showControls];
 }
 -(void)updateFPSLabel {
@@ -429,7 +441,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 }
 -(void)setDelayMs:(unsigned)ms {
     @synchronized(self){
-        unsigned selected=(ms==60||ms==120)?ms:0;
+        unsigned selected=(ms==30||ms==60||ms==120)?ms:0;
         if(selected==delayMs)return;
         /* A live adjustment discards only unpresented images. Do not
            reset the decoder, disconnect the sender or restart audio. */
@@ -445,22 +457,33 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 }
 -(void)discardHeld {
     @synchronized(self){
-        for(unsigned i=0;i<heldCount;i++)[held[i].image release];
+        for(unsigned i=0;i<heldCount;i++)LabReleaseHeld(held[i]);
         heldCount=0;memset(held,0,sizeof(held));
-        pthread_mutex_lock(&diagnosticMutex);diagnostic.videoQueue=0;diagnostic.videoHoldMs=0;pthread_mutex_unlock(&diagnosticMutex);
+        pthread_mutex_lock(&diagnosticMutex);diagnostic.videoQueue=0;diagnostic.videoHoldMs=0;diagnostic.gpuHoldQueue=0;diagnostic.gpuHoldMs=0;pthread_mutex_unlock(&diagnosticMutex);
     }
+}
+/* Caller owns frame and holds surface lock; transfer ownership into queue. */
+-(void)appendHeld:(LabHeldImage)frame {
+    if(heldCount==3){
+        LabReleaseHeld(held[0]);held[0]=held[1];held[1]=held[2];heldCount--;dropped++;
+        pthread_mutex_lock(&diagnosticMutex);
+        diagnostic.videoOverflow++;if(frame.pixel)diagnostic.gpuHoldOverflow++;
+        pthread_mutex_unlock(&diagnosticMutex);
+    }
+    held[heldCount++]=frame;
+    pthread_mutex_lock(&diagnosticMutex);
+    diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;
+    unsigned pixels=0;for(unsigned i=0;i<heldCount;i++)if(held[i].pixel)pixels++;
+    diagnostic.gpuHoldQueue=pixels;
+    if(pixels>diagnostic.gpuHoldPeak)diagnostic.gpuHoldPeak=pixels;
+    pthread_mutex_unlock(&diagnosticMutex);
 }
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts {
     @synchronized(self) {
         if(closed)return;
         if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}
         if(delayMs&&holdTimebase.denom){
-            if(heldCount==3){
-                [held[0].image release];held[0]=held[1];held[1]=held[2];heldCount--;dropped++;
-                pthread_mutex_lock(&diagnosticMutex);diagnostic.videoOverflow++;pthread_mutex_unlock(&diagnosticMutex);
-            }
-            held[heldCount++]=(LabHeldImage){[image retain],value,pts,mach_absolute_time()};
-            pthread_mutex_lock(&diagnosticMutex);diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;pthread_mutex_unlock(&diagnosticMutex);
+            [self appendHeld:(LabHeldImage){[image retain],value,pts,mach_absolute_time(),NULL}];
         }else{
             if(pending)dropped++;
             [pending release];pending=[image retain];pendingInset=value;pendingPts=pts;
@@ -504,27 +527,41 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
         /* Optional 30 fps cadence: on a 60 Hz display avoid back-to-back
            refresh submissions. Never wait for a stale picture, never grow
            the queue, and never apply to CPU, catch-up or timer fallback. */
-        BOOL pace=paceEnabled&&selectedFPS==30&&pendingPixel&&!delayMs&&vsync>0;
+        uint64_t now=mach_absolute_time();
+        BOOL readyGPU=pendingPixel!=NULL;
+        if(delayMs&&heldCount&&holdTimebase.denom){
+            for(unsigned i=0;i<heldCount;i++){
+                LabHeldImage f=held[i];
+                double age=now>=f.tick?(double)(now-f.tick)*holdTimebase.numer/holdTimebase.denom/1e6:0;
+                if(age<delayMs)break;
+                readyGPU=f.pixel!=NULL;
+            }
+        }
         pthread_mutex_lock(&diagnosticMutex);
-        pace=pace&&!diagnostic.catchup&&diagnostic.copyFPS==30;
-        diagnostic.paceActive=paceEnabled&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&!delayMs&&vsync>0&&!diagnostic.catchup&&diagnostic.copyFPS==30;
+        BOOL catchup=diagnostic.catchup!=0;
+        BOOL pace=paceEnabled&&selectedFPS==30&&readyGPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
+        diagnostic.paceActive=paceEnabled&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
         BOOL defer=pace&&lastGPUVsync>0&&vsync>=lastGPUVsync&&vsync-lastGPUVsync<0.024;
         if(defer)diagnostic.paceDefers++;
         pthread_mutex_unlock(&diagnosticMutex);
         if(defer)return;
         if(delayMs&&holdTimebase.denom){
-            uint64_t now=mach_absolute_time();unsigned holdMs=0;
-            /* Present the newest mature frame; never replay a stale burst. */
+            unsigned holdMs=0;
+            /* Present newest mature frame; catch-up bypasses GPU delay only. */
             while(heldCount){
                 LabHeldImage f=held[0];
                 double age=now>=f.tick?(double)(now-f.tick)*holdTimebase.numer/holdTimebase.denom/1e6:0;
-                if(age<delayMs)break;
-                if(next){[next release];dropped++;}
-                next=f.image;nextInset=f.inset;nextPts=f.pts;holdMs=(unsigned)age;
+                if(age<delayMs&&!(catchup&&f.pixel))break;
+                if(next||nextPixel){[next release];if(nextPixel)CVPixelBufferRelease(nextPixel);dropped++;}
+                next=f.image;nextPixel=f.pixel;nextInset=f.inset;nextPts=f.pts;holdMs=(unsigned)age;
                 for(unsigned i=1;i<heldCount;i++)held[i-1]=held[i];
                 heldCount--;memset(&held[heldCount],0,sizeof(held[0]));
             }
-            pthread_mutex_lock(&diagnosticMutex);diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;if(next)diagnostic.videoHoldMs=holdMs;pthread_mutex_unlock(&diagnosticMutex);
+            unsigned pixels=0;for(unsigned i=0;i<heldCount;i++)if(held[i].pixel)pixels++;
+            pthread_mutex_lock(&diagnosticMutex);
+            diagnostic.videoDelay=delayMs;diagnostic.videoQueue=heldCount;diagnostic.gpuHoldQueue=pixels;
+            if(next||nextPixel){diagnostic.videoHoldMs=holdMs;diagnostic.gpuHoldMs=nextPixel?holdMs:0;}
+            pthread_mutex_unlock(&diagnosticMutex);
         }else{
             next=pending;nextPixel=pendingPixel;nextInset=pendingInset;nextPts=pendingPts;pending=nil;pendingPixel=NULL; /* transfer ownership */
         }
@@ -569,7 +606,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
                 liveFPS.segmentedControlStyle=UISegmentedControlStyleBar;
                 [liveFPS addTarget:self action:@selector(changeLocalFPS:) forControlEvents:UIControlEventValueChanged];
                 [view addSubview:liveFPS];liveFPS.hidden=YES;
-                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+60ms",@"+120ms",nil]] autorelease];
+                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30",@"+60",@"+120 CPU",nil]] autorelease];
                 liveSync.frame=CGRectMake(view.bounds.size.width/2+4,60,view.bounds.size.width/2-12,38);
                 liveSync.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleLeftMargin;
                 liveSync.segmentedControlStyle=UISegmentedControlStyleBar;
@@ -602,7 +639,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
                 pthread_mutex_unlock(&diagnosticMutex);
                 if(!status){@synchronized(self){if(token==epoch)lastGPUVsync=vsync;}}
                 if(status){
-                    @synchronized(self){gpuDisabled=YES;lastGPUVsync=0;if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}}
+                    @synchronized(self){gpuDisabled=YES;lastGPUVsync=0;if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}dropped+=heldCount;[self discardHeld];}
                     CVPixelBufferRelease(nextPixel);[next release];return;
                 }
             }else [view setPicture:next inset:nextInset];
@@ -661,11 +698,11 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     [self cancelControlsTimer];
     unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
     liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:fps==24?3:fps==30?4:UISegmentedControlNoSegment;
-    liveSync.selectedSegmentIndex=ms==60?1:ms==120?2:0;
+    liveSync.selectedSegmentIndex=ms==30?1:ms==60?2:ms==120?3:0;
     if(fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CACurrentMediaTime();fpsLabel.text=@"FPS local: medindo...";}
     BOOL failed;@synchronized(self){failed=gpuDisabled;}
     [gpuButton setTitle:failed?@"CPU (falha)":([self wantsGPU]?@"GPU ligada":@"CPU ligada") forState:UIControlStateNormal];
-    gpuButton.enabled=!failed&&!ms;gpuButton.hidden=NO;
+    gpuButton.enabled=!failed&&ms<=60;gpuButton.hidden=NO;
     BOOL pacing;@synchronized(self){pacing=paceEnabled;}
     paceButton.hidden=NO;paceButton.enabled=fps==30&&[self wantsGPU];
     [paceButton setTitle:pacing?@"Cadencia: regular":@"Cadencia: original" forState:UIControlStateNormal];
@@ -729,7 +766,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
         [presentTimer invalidate];[presentTimer release];presentTimer=nil;
     });
 }
--(void)dealloc { [controlsTimer invalidate];[controlsTimer release];[pending release];if(pendingPixel)CVPixelBufferRelease(pendingPixel);for(unsigned i=0;i<heldCount;i++)[held[i].image release];[view release];[super dealloc]; }
+-(void)dealloc { [controlsTimer invalidate];[controlsTimer release];[pending release];if(pendingPixel)CVPixelBufferRelease(pendingPixel);for(unsigned i=0;i<heldCount;i++)LabReleaseHeld(held[i]);[view release];[super dealloc]; }
 @end
 
 struct LabLiveVideo {

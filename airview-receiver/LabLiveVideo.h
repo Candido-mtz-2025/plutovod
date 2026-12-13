@@ -41,6 +41,8 @@ typedef struct {
     unsigned catchup,catchupEntries,catchupSkips,copyFPS,selectedFPS;
     unsigned decodeUs,copyUs,decodeSamples,copySamples,copyBytes,sourceBytes;
     uint64_t decodeTotalUs,copyTotalUs;
+    unsigned gpuProbe,gpuProbeUs,gpuProbeW,gpuProbeH;
+    int gpuProbeStatus;
     unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
 } LabDiag;

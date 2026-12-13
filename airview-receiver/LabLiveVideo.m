@@ -4,6 +4,9 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <OpenGLES/EAGL.h>
+#import <OpenGLES/ES2/gl.h>
+#import <OpenGLES/ES2/glext.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <mach/mach_time.h>
@@ -15,6 +18,44 @@
 
 static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
 static LabDiag diagnostic;
+/* Resolve texture-cache symbols at runtime: this legacy OS/decoder may not
+   support mapping its actual output buffers. Probe only, never replace a
+   displayed frame or request a different decoder output configuration. */
+typedef CVReturn (*LabGLCacheCreate)(CFAllocatorRef,CFDictionaryRef,EAGLContext *,CFDictionaryRef,CFTypeRef *);
+typedef CVReturn (*LabGLTextureCreate)(CFAllocatorRef,CFTypeRef,CVImageBufferRef,CFDictionaryRef,GLenum,GLint,GLsizei,GLsizei,GLenum,GLenum,size_t,CFTypeRef *);
+typedef GLuint (*LabGLTextureName)(CFTypeRef);
+typedef GLenum (*LabGLTextureTarget)(CFTypeRef);
+static int ProbeGLPixel(CVPixelBufferRef pixel) {
+    LabGLCacheCreate create=(LabGLCacheCreate)dlsym(RTLD_DEFAULT,"CVOpenGLESTextureCacheCreate");
+    LabGLTextureCreate texture=(LabGLTextureCreate)dlsym(RTLD_DEFAULT,"CVOpenGLESTextureCacheCreateTextureFromImage");
+    LabGLTextureName name=(LabGLTextureName)dlsym(RTLD_DEFAULT,"CVOpenGLESTextureGetName");
+    LabGLTextureTarget target=(LabGLTextureTarget)dlsym(RTLD_DEFAULT,"CVOpenGLESTextureGetTarget");
+    if(!create||!texture||!name||!target)return -10001;
+    EAGLContext *previous=[[EAGLContext currentContext] retain];
+    EAGLContext *context=[[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+    CFTypeRef cache=NULL,tex=NULL;
+    int status=-10002;
+    if(context&&[EAGLContext setCurrentContext:context]){
+        status=create(kCFAllocatorDefault,NULL,context,NULL,&cache);
+        if(!status&&!cache)status=-10003;
+        if(!status){
+            status=texture(kCFAllocatorDefault,cache,pixel,NULL,GL_TEXTURE_2D,GL_RGBA,
+                (GLsizei)CVPixelBufferGetWidth(pixel),(GLsizei)CVPixelBufferGetHeight(pixel),
+                GL_BGRA,GL_UNSIGNED_BYTE,0,&tex);
+            if(!status&&!tex)status=-10004;
+            if(!status){
+                GLuint n=name(tex);GLenum t=target(tex);
+                if(!n||t!=GL_TEXTURE_2D)status=-10005;
+                else {glBindTexture(t,n);GLenum error=glGetError();glBindTexture(t,0);if(error)status=-(int)error;}
+            }
+        }
+    }
+    if(tex)CFRelease(tex);
+    if(cache)CFRelease(cache);
+    [EAGLContext setCurrentContext:previous];
+    [context release];[previous release];
+    return status;
+}
 void lab_diag_reset(void) {
     pthread_mutex_lock(&diagnosticMutex);memset(&diagnostic,0,sizeof(diagnostic));
     diagnostic.stage=LAB_IDLE;pthread_mutex_unlock(&diagnosticMutex);
@@ -167,11 +208,12 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     NSTimer *presentTimer;
     CADisplayLink *presentLink;
     mach_timebase_info_data_t presentTimebase;
-    BOOL timerRequested,closed,full;
+    BOOL timerRequested,closed,full,gpuProbeScheduled;
     unsigned presented,dropped;
     unsigned epoch;
 }
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts;
+-(void)probePixelOnce:(CVPixelBufferRef)pixel;
 -(void)presentTick:(id)timer;
 -(void)setDelayMs:(unsigned)ms;
 -(void)setLocalFPS:(unsigned)fps;
@@ -194,6 +236,34 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
+-(void)probePixelOnce:(CVPixelBufferRef)pixel {
+    if(!pixel||CVPixelBufferGetPixelFormatType(pixel)!=kCVPixelFormatType_32BGRA)return;
+    /* One landscape frame per receiver lifetime, at most one extra retained
+       pixel. Keep all normal UIImage processing and audio unchanged. */
+    unsigned w=(unsigned)CVPixelBufferGetWidth(pixel),h=(unsigned)CVPixelBufferGetHeight(pixel);
+    if(w<h||!lab_live_size_allowed(w,h))return;
+    @synchronized(self){
+        if(closed||gpuProbeScheduled)return;
+        gpuProbeScheduled=YES;
+        CVPixelBufferRetain(pixel);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL run;
+        @synchronized(self){run=!closed;}
+        if(run&&[UIApplication sharedApplication].applicationState==UIApplicationStateActive){
+            uint64_t start=mach_absolute_time();
+            int status=ProbeGLPixel(pixel);
+            mach_timebase_info_data_t tb;mach_timebase_info(&tb);
+            uint64_t end=mach_absolute_time();
+            unsigned us=(tb.denom&&end>=start)?(unsigned)((double)(end-start)*tb.numer/tb.denom/1000.0):0;
+            pthread_mutex_lock(&diagnosticMutex);
+            diagnostic.gpuProbe=status?2:1;diagnostic.gpuProbeStatus=status;diagnostic.gpuProbeUs=us;
+            diagnostic.gpuProbeW=w;diagnostic.gpuProbeH=h;
+            pthread_mutex_unlock(&diagnosticMutex);
+        }
+        CVPixelBufferRelease(pixel);
+    });
+}
 -(void)setLocalFPS:(unsigned)fps {
     @synchronized(self){selectedFPS=fps;}
 }
@@ -720,6 +790,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             }
             v->copyBudget-=period;
         }
+        [v->surface probePixelOnce:v->pixel];
         lab_diag_event(LAB_COPY,0);
         uint64_t copyStart=mach_absolute_time();
         UIImage *im=ImageFromPixel(v,v->pixel,now);

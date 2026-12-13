@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 /* Experimental foreground-only receiver; no background service. */
 #import <UIKit/UIKit.h>
 #include <sys/select.h>
@@ -247,7 +248,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 43\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 44\nAguardando nova conexao.";
                     }
                 }
             });
@@ -284,7 +285,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 43";
+    const char *name="AirView Lab 44";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -339,8 +340,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     timer=[[NSTimer scheduledTimerWithTimeInterval:0.15 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     quality.enabled=NO;videoSync.enabled=YES;
     awaitingFrame=YES;
-    lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 43\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 43\nSem codigo. Use somente em rede privada.";
+    lastFrames=0;lastPresented=0;lastStats=CACurrentMediaTime();
+    status.text=sessionRequirePin?@"AirView Lab 44\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 44\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -349,7 +350,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 -(void)tick:(NSTimer *)t {
     (void)t;
     if(!dns)return;
-    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    CFTimeInterval now=CACurrentMediaTime();
     if(now-lastStats>=1.0){
         LabVideoStats st={0};
         @synchronized(statsLock) { st=snapshot; }
@@ -384,6 +385,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 fprintf(diagnosticLog," gpuActive=%u gpuFrames=%u gpuRenderStatus=%d gpuRenderFailures=%u gpuRenderUs=%u gpuAvgUs=%u",d.gpuActive,d.gpuFrames,d.gpuRenderStatus,d.gpuRenderFailures,d.gpuRenderUs,gc?(unsigned)((d.gpuRenderTotalUs-lastDiag.gpuRenderTotalUs)/gc):0);
                 fprintf(diagnosticLog," videoDelay=%u videoHoldMs=%u videoQueue=%u videoOverflow=%u",d.videoDelay,d.videoHoldMs,d.videoQueue,d.videoOverflow);
                 fprintf(diagnosticLog," presentDriver=%u presentGapMs=%u presentGapPeakMs=%u presentStutters=%u",d.presentDriver,d.presentGapMs,d.presentGapPeakMs,d.presentStutters);
+                fprintf(diagnosticLog," sampleMs=%.0f rxFPS=%.2f screenFPS=%.2f paceEnabled=%u paceActive=%u paceDefers=%u gapShort=%u gapNormal=%u gapLong=%u gapVeryLong=%u",dt*1000.0,rx/dt,shown/dt,d.paceEnabled,d.paceActive,d.paceDefers,d.gapShort-lastDiag.gapShort,d.gapNormal-lastDiag.gapNormal,d.gapLong-lastDiag.gapLong,d.gapVeryLong-lastDiag.gapVeryLong);
                 lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);

@@ -46,6 +46,7 @@ typedef struct {
     int gpuRenderStatus;
     unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
+    unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

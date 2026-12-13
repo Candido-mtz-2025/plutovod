@@ -43,6 +43,8 @@
 -(void)toggle:(id)sender;
 -(void)togglePin:(id)sender;
 -(void)changeVideoSync:(id)sender;
+-(void)changeLiveFPS:(NSNotification *)n;
+-(void)changeLiveSync:(NSNotification *)n;
 -(void)tick:(NSTimer *)t;
 -(void)audioTick:(NSTimer *)t;
 -(void)restartAudio:(NSNotification *)n;
@@ -118,6 +120,17 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     NSInteger choice=videoSync.selectedSegmentIndex;
     @synchronized(videoLock){if(video&&!stopping)lab_live_set_video_delay(video,choice==1?60:choice==2?120:0);}
 }
+-(void)changeLiveFPS:(NSNotification *)n {
+    unsigned fps=[(NSNumber *)[n object] unsignedIntValue];
+    if(fps!=15&&fps!=18&&fps!=20)return;
+    @synchronized(videoLock){if(video&&!stopping)lab_live_set_presentation_limit(video,fps);}
+}
+-(void)changeLiveSync:(NSNotification *)n {
+    unsigned ms=[(NSNumber *)[n object] unsignedIntValue];
+    if(ms!=0&&ms!=60&&ms!=120)return;
+    videoSync.selectedSegmentIndex=ms==60?1:ms==120?2:0;
+    [self changeVideoSync:videoSync];
+}
 -(BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
     (void)app;(void)opts;
     videoLock=[[NSObject alloc] init];
@@ -158,6 +171,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [controller.view addSubview:videoSync];
     window.rootViewController=controller;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(restartAudio:) name:@"LabRestartAudio" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(changeLiveFPS:) name:@"LabLiveFPS" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(changeLiveSync:) name:@"LabLiveSync" object:nil];
     [window makeKeyAndVisible];
     return YES;
 }
@@ -232,7 +247,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView Lab 37\nAguardando nova conexao.";
+                        status.text=@"AirView Lab 38\nAguardando nova conexao.";
                     }
                 }
             });
@@ -269,7 +284,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView Lab 37";
+    const char *name="AirView Lab 38";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -325,7 +340,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     quality.enabled=NO;videoSync.enabled=YES;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CFAbsoluteTimeGetCurrent();
-    status.text=sessionRequirePin?@"AirView Lab 37\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 37\nSem codigo. Use somente em rede privada.";
+    status.text=sessionRequirePin?@"AirView Lab 38\nSelecione no iPhone para gerar o codigo.":@"AirView Lab 38\nSem codigo. Use somente em rede privada.";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }

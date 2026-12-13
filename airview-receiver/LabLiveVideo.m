@@ -153,6 +153,10 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     LabZoomViewport *view;
     CGFloat pinchStart;
     UIButton *audioButton,*exitButton;
+    UISegmentedControl *liveFPS,*liveSync;
+    UILabel *fpsLabel;
+    unsigned selectedFPS,fpsBaseCount;
+    CFAbsoluteTime fpsBaseTime;
     NSTimer *controlsTimer;
     UIImage *pending;
     CGSize pendingInset;
@@ -170,6 +174,10 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts;
 -(void)presentTick:(id)timer;
 -(void)setDelayMs:(unsigned)ms;
+-(void)setLocalFPS:(unsigned)fps;
+-(void)changeLocalFPS:(id)sender;
+-(void)changeLocalSync:(id)sender;
+-(void)updateFPSLabel;
 -(void)discardHeld;
 -(void)clear;
 -(void)close;
@@ -186,6 +194,33 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
+-(void)setLocalFPS:(unsigned)fps {
+    @synchronized(self){selectedFPS=fps;}
+}
+-(void)changeLocalFPS:(id)sender {
+    (void)sender;
+    NSInteger i=liveFPS.selectedSegmentIndex;
+    if(i<0||i>2)return;
+    const unsigned rates[]={15,18,20};
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveFPS" object:[NSNumber numberWithUnsignedInt:rates[i]]];
+    [self showControls];
+}
+-(void)changeLocalSync:(id)sender {
+    (void)sender;
+    NSInteger i=liveSync.selectedSegmentIndex;
+    if(i<0||i>2)return;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveSync" object:[NSNumber numberWithUnsignedInt:(unsigned)i*60]];
+    [self showControls];
+}
+-(void)updateFPSLabel {
+    if(!fpsLabel||fpsLabel.hidden)return;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    double elapsed=now-fpsBaseTime;
+    if(elapsed<1.0)return;
+    unsigned count;@synchronized(self){count=presented;}
+    fpsLabel.text=[NSString stringWithFormat:@"Exibidos: %.1f FPS",count>=fpsBaseCount?(count-fpsBaseCount)/elapsed:0.0];
+    fpsBaseCount=count;fpsBaseTime=now;
+}
 -(void)setDelayMs:(unsigned)ms {
     @synchronized(self){
         unsigned selected=(ms==60||ms==120)?ms:0;
@@ -271,6 +306,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
             next=pending;nextInset=pendingInset;nextPts=pendingPts;pending=nil; /* transfer ownership */
         }
     }
+    [self updateFPSLabel];
     if(!next)return;
     BOOL current;
     @synchronized(self){current=!closed&&token==epoch;}
@@ -304,6 +340,23 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
                 [exitButton setTitle:@"Sair" forState:UIControlStateNormal];
                 [exitButton addTarget:self action:@selector(exitFull:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:exitButton];exitButton.hidden=YES;
+                liveFPS=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"15 FPS",@"18 FPS",@"20 FPS",nil]] autorelease];
+                liveFPS.frame=CGRectMake(8,60,view.bounds.size.width/2-12,38);
+                liveFPS.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleRightMargin;
+                liveFPS.segmentedControlStyle=UISegmentedControlStyleBar;
+                [liveFPS addTarget:self action:@selector(changeLocalFPS:) forControlEvents:UIControlEventValueChanged];
+                [view addSubview:liveFPS];liveFPS.hidden=YES;
+                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+60ms",@"+120ms",nil]] autorelease];
+                liveSync.frame=CGRectMake(view.bounds.size.width/2+4,60,view.bounds.size.width/2-12,38);
+                liveSync.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleLeftMargin;
+                liveSync.segmentedControlStyle=UISegmentedControlStyleBar;
+                [liveSync addTarget:self action:@selector(changeLocalSync:) forControlEvents:UIControlEventValueChanged];
+                [view addSubview:liveSync];liveSync.hidden=YES;
+                fpsLabel=[[[UILabel alloc] initWithFrame:CGRectMake(8,8,240,44)] autorelease];
+                fpsLabel.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];
+                fpsLabel.textColor=[UIColor whiteColor];fpsLabel.font=[UIFont systemFontOfSize:16];
+                fpsLabel.textAlignment=UITextAlignmentCenter;
+                [view addSubview:fpsLabel];fpsLabel.hidden=YES;
                 [host addSubview:view];full=NO;
             }
             [view setPicture:next inset:nextInset];
@@ -354,13 +407,17 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)showControls {
     if(!view||!full)return;
     [self cancelControlsTimer];
-    audioButton.hidden=NO;exitButton.hidden=NO;
-    controlsTimer=[[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
+    unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
+    liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:UISegmentedControlNoSegment;
+    liveSync.selectedSegmentIndex=ms==60?1:ms==120?2:0;
+    if(fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CFAbsoluteTimeGetCurrent();fpsLabel.text=@"FPS local: medindo...";}
+    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=NO;liveSync.hidden=NO;fpsLabel.hidden=NO;
+    controlsTimer=[[NSTimer timerWithTimeInterval:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
     [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
 }
 -(void)hideControls {
     [self cancelControlsTimer];
-    audioButton.hidden=YES;exitButton.hidden=YES;
+    audioButton.hidden=YES;exitButton.hidden=YES;liveFPS.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
 }
 -(void)hideControlsTick:(NSTimer *)timer { if(timer==controlsTimer)[self hideControls]; }
 -(void)pinch:(UIPinchGestureRecognizer *)gesture {
@@ -398,7 +455,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
                 [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
-                audioButton=nil;exitButton=nil;
+                audioButton=nil;exitButton=nil;liveFPS=nil;liveSync=nil;fpsLabel=nil;
             }
         });
     }
@@ -523,7 +580,10 @@ void lab_live_set_pts(LabLiveVideo *v,uint64_t pts) { if(v)v->inputPts=pts; }
 void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inputLag=lagMs;v->inputLagValid=valid;} }
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
-    if(v&&fps>=10&&fps<=30)v->presentationFPS=fps;
+    if(v&&fps>=10&&fps<=30){
+        if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
+        v->presentationFPS=fps;[v->surface setLocalFPS:fps];
+    }
 }
 void lab_live_reset(LabLiveVideo *v,unsigned w,unsigned h) {
     if(!v)return;

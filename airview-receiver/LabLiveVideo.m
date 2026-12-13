@@ -392,8 +392,8 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
 -(void)changeLocalFPS:(id)sender {
     (void)sender;
     NSInteger i=liveFPS.selectedSegmentIndex;
-    if(i<0||i>2)return;
-    const unsigned rates[]={15,18,20};
+    if(i<0||i>4)return;
+    const unsigned rates[]={15,18,20,24,30};
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveFPS" object:[NSNumber numberWithUnsignedInt:rates[i]]];
     [self showControls];
 }
@@ -538,7 +538,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
                 [exitButton setTitle:@"Sair" forState:UIControlStateNormal];
                 [exitButton addTarget:self action:@selector(exitFull:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:exitButton];exitButton.hidden=YES;
-                liveFPS=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"15 FPS",@"18 FPS",@"20 FPS",nil]] autorelease];
+                liveFPS=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"15",@"18",@"20",@"24",@"30 FPS",nil]] autorelease];
                 liveFPS.frame=CGRectMake(8,60,view.bounds.size.width/2-12,38);
                 liveFPS.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleRightMargin;
                 liveFPS.segmentedControlStyle=UISegmentedControlStyleBar;
@@ -626,7 +626,7 @@ typedef struct { UIImage *image; CGSize inset; uint64_t pts,tick; } LabHeldImage
     if(!view||!full)return;
     [self cancelControlsTimer];
     unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
-    liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:UISegmentedControlNoSegment;
+    liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:fps==24?3:fps==30?4:UISegmentedControlNoSegment;
     liveSync.selectedSegmentIndex=ms==60?1:ms==120?2:0;
     if(fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CFAbsoluteTimeGetCurrent();fpsLabel.text=@"FPS local: medindo...";}
     BOOL failed;@synchronized(self){failed=gpuDisabled;}
@@ -905,10 +905,14 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         /* Reduce expensive BGRA/UI copies during a persistent backlog.
            Always decode reference pictures, never discard compressed input.
            Hysteresis prevents oscillation on individual timestamp spikes. */
-        /* Keep existing 15/18/30 profiles unchanged. Only the explicit
-           intermediate 20 FPS trial raises the large-frame copy ceiling. */
-        if(limit>18&&v->presentationFPS!=20)limit=18;
-        if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18&&v->presentationFPS!=20)limit=15;
+        /* Higher rates are experimental and allowed only on the direct
+           GPU route. The CPU route retains all RX42 safety ceilings,
+           including after automatic fallback or positive video delay. */
+        BOOL directGPU=[v->surface wantsGPU]&&CVPixelBufferGetPixelFormatType(v->pixel)==kCVPixelFormatType_32BGRA;
+        if(!directGPU){
+            if(limit>18&&v->presentationFPS!=20)limit=18;
+            if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18&&v->presentationFPS!=20)limit=15;
+        }
         if(v->inputLagValid&&v->inputLag>200){
             v->earlyFrames=0;
             if(v->lateFrames<3)v->lateFrames++;

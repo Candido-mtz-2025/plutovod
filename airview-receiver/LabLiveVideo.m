@@ -612,7 +612,9 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
            Always decode reference pictures, never discard compressed input.
            Hysteresis prevents oscillation on individual timestamp spikes. */
         if(limit>18)limit=18;
-        if(v->configWidth*v->configHeight>500000&&limit>15)limit=15;
+        /* Only the explicit 18 FPS trial may copy large frames at 18.
+           Preserve the conservative 15 FPS large-frame cap for 30 FPS input. */
+        if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18)limit=15;
         if(v->inputLagValid&&v->inputLag>200){
             v->earlyFrames=0;
             if(v->lateFrames<3)v->lateFrames++;

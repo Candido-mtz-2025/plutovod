@@ -28,7 +28,7 @@
     BOOL requirePin,sessionRequirePin;
     UISegmentedControl *videoSync;
     UIButton *profileButtons[3],*advancedSettings,*turboButton;
-    BOOL turboHD;
+    unsigned hdFPS;
     NSInteger normalSyncChoice;
     unsigned memoryWarnings;
     NSInteger selectedProfile;
@@ -148,28 +148,30 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(selectedProfile<0||selectedProfile>2)selectedProfile=0;
     normalSyncChoice=[d integerForKey:@"AVSync"];
     if(normalSyncChoice<0||normalSyncChoice>2)normalSyncChoice=2;
-    turboHD=[d boolForKey:@"AVTurbo"];requirePin=[d boolForKey:@"AVPin"];autoSync=[d boolForKey:@"AVAutoSync"];
+    NSInteger savedFPS=[d integerForKey:@"AVHDFPS"];
+    hdFPS=(savedFPS==15||savedFPS==18||savedFPS==20)?(unsigned)savedFPS:([d boolForKey:@"AVTurbo"]?18u:15u);
+    requirePin=[d boolForKey:@"AVPin"];autoSync=[d boolForKey:@"AVAutoSync"];
     /* If a Full HD session did not stop cleanly, start from the safe profile.
        Do not auto-start the receiver or reattempt a potentially failing mode. */
-    if([d boolForKey:@"AVHDActive"]){selectedProfile=0;turboHD=NO;[d setBool:NO forKey:@"AVHDActive"];[self savePreferences];}
+    if([d boolForKey:@"AVHDActive"]){selectedProfile=0;hdFPS=15;[d setBool:NO forKey:@"AVHDActive"];[self savePreferences];}
 }
 -(void)savePreferences {
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];
     [d setInteger:selectedProfile forKey:@"AVProfile"];[d setInteger:normalSyncChoice forKey:@"AVSync"];
-    [d setBool:turboHD forKey:@"AVTurbo"];[d setBool:requirePin forKey:@"AVPin"];[d setBool:autoSync forKey:@"AVAutoSync"];
+    [d setInteger:hdFPS forKey:@"AVHDFPS"];[d setBool:hdFPS>15 forKey:@"AVTurbo"];[d setBool:requirePin forKey:@"AVPin"];[d setBool:autoSync forKey:@"AVAutoSync"];
     [d synchronize];
 }
 -(void)restoreSafeProfile {
-    selectedProfile=0;turboHD=NO;normalSyncChoice=2;videoSync.selectedSegmentIndex=2;
+    selectedProfile=0;hdFPS=15;normalSyncChoice=2;videoSync.selectedSegmentIndex=2;
     [self savePreferences];[self updateSettings];
 }
 -(void)toggleTurbo:(id)sender {
     (void)sender;if(raop||selectedProfile!=2)return;
-    turboHD=!turboHD;[self savePreferences];[self updateSettings];
+    hdFPS=hdFPS==15?18:hdFPS==18?20:15;[self savePreferences];[self updateSettings];
 }
 -(void)updateSettings {
     BOOL show=settingsOpen,details=show&&advancedOpen;
-    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",turboHD?@"1080p  /  18 FPS  -  Turbo":@"1080p  /  15 FPS  -  Experimental",nil];
+    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",hdFPS==20?@"1080p  /  20 FPS  -  Turbo Lab":hdFPS==18?@"1080p  /  18 FPS  -  Turbo":@"1080p  /  15 FPS  -  Experimental",nil];
     for(NSInteger i=0;i<3;i++){
         UIButton *b=profileButtons[i];
         b.hidden=!show;b.enabled=!raop;
@@ -180,7 +182,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [advancedSettings setTitle:advancedOpen?@"Ocultar ajustes avancados":@"Ajustes avancados" forState:UIControlStateNormal];
     videoSync.hidden=!details||selectedProfile==2;pinToggle.hidden=!details;autoButton.hidden=!details;
     turboButton.hidden=!details||selectedProfile!=2;
-    [turboButton setTitle:turboHD?@"Turbo Full HD: 18 FPS (experimental)":@"Full HD: 15 FPS - toque para Turbo 18" forState:UIControlStateNormal];
+    [turboButton setTitle:hdFPS==20?@"Full HD: Turbo 20 (Lab) - voltar para 15":hdFPS==18?@"Full HD: Turbo 18 - testar 20":@"Full HD: 15 FPS - toque para Turbo 18" forState:UIControlStateNormal];
     [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
     [settingsButton setTitle:show?@"Fechar":@"Ajustes" forState:UIControlStateNormal];
     videoSync.enabled=selectedProfile!=2;
@@ -361,7 +363,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 49\nAguardando nova conexao.";
+                        status.text=@"AirView 50\nAguardando nova conexao.";
                     }
                 }
             });
@@ -403,7 +405,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView 49";
+    const char *name="AirView 50";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -440,7 +442,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     int widths[]={854,1280,1920}, heights[]={480,720,1080};
     NSInteger q=selectedProfile;
     if(q<0||q>2)q=0;
-    const unsigned fps[]={30,30,turboHD?18u:15u};
+    const unsigned fps[]={30,30,hdFPS};
     lab_live_set_fullhd_trial(video,fullHDTrial);
     lab_live_set_presentation_limit(video,fps[q]);
     lab_live_set_video_delay(video,syncChoice==1?30:syncChoice==2?60:0);
@@ -522,12 +524,12 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 mach_port_deallocate(mach_task_self(),host);
                 unsigned long freeKB=0,inactiveKB=0;
                 if(vmStatus==KERN_SUCCESS&&pageStatus==KERN_SUCCESS){freeKB=(unsigned long)((uint64_t)vm.free_count*pageSize/1024);inactiveKB=(unsigned long)((uint64_t)vm.inactive_count*pageSize/1024);}
-                fprintf(diagnosticLog," turboHD=%u sysFreeKB=%lu sysInactiveKB=%lu vmStatus=%d pageStatus=%d memWarnings=%u vtSubmitAvgUs=%u vtWaitAvgUs=%u",fullHDTrial&&turboHD?1:0,freeKB,inactiveKB,(int)vmStatus,(int)pageStatus,memoryWarnings,dc?(unsigned)((d.vtSubmitTotalUs-lastDiag.vtSubmitTotalUs)/dc):0,dc?(unsigned)((d.vtWaitTotalUs-lastDiag.vtWaitTotalUs)/dc):0);
+                fprintf(diagnosticLog," turboHD=%u sysFreeKB=%lu sysInactiveKB=%lu vmStatus=%d pageStatus=%d memWarnings=%u vtSubmitAvgUs=%u vtWaitAvgUs=%u",fullHDTrial&&hdFPS>15?1:0,freeKB,inactiveKB,(int)vmStatus,(int)pageStatus,memoryWarnings,dc?(unsigned)((d.vtSubmitTotalUs-lastDiag.vtSubmitTotalUs)/dc):0,dc?(unsigned)((d.vtWaitTotalUs-lastDiag.vtWaitTotalUs)/dc):0);
                 /* RX49 totals are deltas over this log window; zero samples means unavailable.
                    Callback ingress is after TCP read/decrypt, not a wire-arrival timestamp. */
                 unsigned cb=d.cbSamples-lastDiag.cbSamples,cg=d.cbGapSamples-lastDiag.cbGapSamples,ci=d.cbIdleSamples-lastDiag.cbIdleSamples,cp=d.cbPtsSamples-lastDiag.cbPtsSamples,gs=d.gpuStageSamples-lastDiag.gpuStageSamples;
-                fprintf(diagnosticLog," rxBuild=49 cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
-                    cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
+                fprintf(diagnosticLog," rxBuild=50 hdRequestedFPS=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                    fullHDTrial?hdFPS:0,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);

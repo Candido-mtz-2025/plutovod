@@ -966,7 +966,7 @@ void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inpu
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
-        if(v->fullHDTrial)fps=(fps==18)?18:15;
+        if(v->fullHDTrial)fps=(fps==18||fps==20)?fps:15;
         if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }

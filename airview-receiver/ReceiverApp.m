@@ -149,7 +149,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     normalSyncChoice=[d integerForKey:@"AVSync"];
     if(normalSyncChoice<0||normalSyncChoice>2)normalSyncChoice=2;
     NSInteger savedFPS=[d integerForKey:@"AVHDFPS"];
-    hdFPS=(savedFPS==15||savedFPS==18||savedFPS==20)?(unsigned)savedFPS:([d boolForKey:@"AVTurbo"]?18u:15u);
+    hdFPS=(savedFPS==15||savedFPS==18||savedFPS==20||savedFPS==24)?(unsigned)savedFPS:([d boolForKey:@"AVTurbo"]?18u:15u);
     requirePin=[d boolForKey:@"AVPin"];autoSync=[d boolForKey:@"AVAutoSync"];
     /* If a Full HD session did not stop cleanly, start from the safe profile.
        Do not auto-start the receiver or reattempt a potentially failing mode. */
@@ -167,11 +167,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 }
 -(void)toggleTurbo:(id)sender {
     (void)sender;if(raop||selectedProfile!=2)return;
-    hdFPS=hdFPS==15?18:hdFPS==18?20:15;[self savePreferences];[self updateSettings];
+    hdFPS=hdFPS==15?18:hdFPS==18?20:hdFPS==20?24:15;[self savePreferences];[self updateSettings];
 }
 -(void)updateSettings {
     BOOL show=settingsOpen,details=show&&advancedOpen;
-    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",hdFPS==20?@"1080p  /  20 FPS  -  Turbo Lab":hdFPS==18?@"1080p  /  18 FPS  -  Turbo":@"1080p  /  15 FPS  -  Experimental",nil];
+    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",hdFPS==24?@"1080p  /  24 FPS  -  Turbo Lab":hdFPS==20?@"1080p  /  20 FPS  -  Turbo Lab":hdFPS==18?@"1080p  /  18 FPS  -  Turbo":@"1080p  /  15 FPS  -  Experimental",nil];
     for(NSInteger i=0;i<3;i++){
         UIButton *b=profileButtons[i];
         b.hidden=!show;b.enabled=!raop;
@@ -182,7 +182,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [advancedSettings setTitle:advancedOpen?@"Ocultar ajustes avancados":@"Ajustes avancados" forState:UIControlStateNormal];
     videoSync.hidden=!details||selectedProfile==2;pinToggle.hidden=!details;autoButton.hidden=!details;
     turboButton.hidden=!details||selectedProfile!=2;
-    [turboButton setTitle:hdFPS==20?@"Full HD: Turbo 20 (Lab) - voltar para 15":hdFPS==18?@"Full HD: Turbo 18 - testar 20":@"Full HD: 15 FPS - toque para Turbo 18" forState:UIControlStateNormal];
+    [turboButton setTitle:hdFPS==24?@"Full HD: Turbo 24 (Lab) - voltar para 15":hdFPS==20?@"Full HD: Turbo 20 - testar 24":hdFPS==18?@"Full HD: Turbo 18 - testar 20":@"Full HD: 15 FPS - toque para Turbo 18" forState:UIControlStateNormal];
     [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
     [settingsButton setTitle:show?@"Fechar":@"Ajustes" forState:UIControlStateNormal];
     videoSync.enabled=selectedProfile!=2;
@@ -363,7 +363,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 50\nAguardando nova conexao.";
+                        status.text=@"AirView 51\nAguardando nova conexao.";
                     }
                 }
             });
@@ -405,7 +405,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView 50";
+    const char *name="AirView 51";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -528,7 +528,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 /* RX49 totals are deltas over this log window; zero samples means unavailable.
                    Callback ingress is after TCP read/decrypt, not a wire-arrival timestamp. */
                 unsigned cb=d.cbSamples-lastDiag.cbSamples,cg=d.cbGapSamples-lastDiag.cbGapSamples,ci=d.cbIdleSamples-lastDiag.cbIdleSamples,cp=d.cbPtsSamples-lastDiag.cbPtsSamples,gs=d.gpuStageSamples-lastDiag.gpuStageSamples;
-                fprintf(diagnosticLog," rxBuild=50 hdRequestedFPS=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                fprintf(diagnosticLog," rxBuild=51 hdRequestedFPS=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
                     fullHDTrial?hdFPS:0,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
                 lab_audio_log(diagnosticLog);

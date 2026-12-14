@@ -910,6 +910,7 @@ struct LabLiveVideo {
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
     int fullHDTrial,hdBlocked,yuvTrial;
+    unsigned intermediateMode;
     mach_timebase_info_data_t timebase;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
@@ -1011,6 +1012,7 @@ LabLiveVideo *lab_live_create(void) {
 }
 int lab_live_accepts_size(LabLiveVideo *v,size_t w,size_t h) {
     if(!v||v->hdBlocked)return 0;
+    if(v->intermediateMode){size_t major=w>h?w:h,minor=w>h?h:w;return w&&h&&major<=(v->intermediateMode==31?1616u:1456u)&&minor<=(v->intermediateMode==31?912u:832u);}
     if(lab_live_size_allowed(w,h))return 1;
     if(!v->fullHDTrial||!w||!h)return 0;
     size_t major=w>h?w:h,minor=w>h?h:w;
@@ -1022,6 +1024,7 @@ void lab_live_set_fullhd_trial(LabLiveVideo *v,int enabled) {
     pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDTrial=v->fullHDTrial;pthread_mutex_unlock(&diagnosticMutex);
 }
 void lab_live_set_yuv_trial(LabLiveVideo *v,int enabled) { if(v)v->yuvTrial=!!enabled&&v->fullHDTrial; }
+void lab_live_set_intermediate(LabLiveVideo *v,unsigned mode) { if(v)v->intermediateMode=v->fullHDTrial&&(mode==31||mode==32)?mode:0; }
 static void BlockFullHD(LabLiveVideo *v) {
     if(v&&v->fullHDTrial){v->hdBlocked=1;pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDBlocked=1;pthread_mutex_unlock(&diagnosticMutex);}
 }
@@ -1030,7 +1033,7 @@ void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inpu
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
-        if(v->fullHDTrial)fps=(fps==18||fps==20||fps==24)?fps:15;
+        if(v->fullHDTrial)fps=(fps==18||fps==20||fps==24||(fps==30&&v->intermediateMode))?fps:15;
         if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }

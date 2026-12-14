@@ -4,10 +4,10 @@
 <key>CFBundleExecutable</key><string>AirViewReceiver</string>
 <key>CFBundleIdentifier</key><string>com.medialite.airviewreceiver</string>
 <key>CFBundleName</key><string>AirView Receiver</string>
-<key>CFBundleDisplayName</key><string>AirView RX Lab</string>
+<key>CFBundleDisplayName</key><string>AirView</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>40</string>
-<key>CFBundleShortVersionString</key><string>0.45</string>
+<key>CFBundleVersion</key><string>41</string>
+<key>CFBundleShortVersionString</key><string>0.46</string>
 <key>MinimumOSVersion</key><string>5.1</string>
 <key>UIDeviceFamily</key><array><integer>2</integer></array>
 <key>UIRequiredDeviceCapabilities</key><array><string>armv7</string></array>

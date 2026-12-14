@@ -10,6 +10,8 @@ static inline int lab_live_size_allowed(size_t w,size_t h) {
     return (w>1280&&h<=720)||(h>1280&&w<=720);
 }
 typedef struct LabLiveVideo LabLiveVideo;
+void lab_live_set_fullhd_trial(LabLiveVideo *v,int enabled);
+int lab_live_accepts_size(LabLiveVideo *v,size_t w,size_t h);
 /* Calls to this API must be serialized by the receiver. Never call from a
  * VideoToolbox callback. Presentation is asynchronous and bounded. */
 LabLiveVideo *lab_live_create(void);
@@ -46,6 +48,7 @@ typedef struct {
     int gpuRenderStatus;
     unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
     unsigned gpuHoldQueue,gpuHoldPeak,gpuHoldOverflow,gpuHoldMs;
+    unsigned fullHDTrial,fullHDBlocked;
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
     unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
 } LabDiag;

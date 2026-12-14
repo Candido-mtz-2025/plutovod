@@ -322,7 +322,8 @@ static void LabReleaseHeld(LabHeldImage f) {
 @interface LabLiveSurface : NSObject <UIGestureRecognizerDelegate> {
     LabZoomViewport *view;
     CGFloat pinchStart;
-    UIButton *audioButton,*exitButton,*gpuButton,*paceButton;
+    UIButton *audioButton,*exitButton,*gpuButton,*paceButton,*advancedButton;
+    BOOL advancedVisible,fullHDTrial;
     UISegmentedControl *liveFPS,*liveSync;
     UILabel *fpsLabel;
     unsigned selectedFPS,fpsBaseCount;
@@ -349,6 +350,9 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)ensureDriver;
 -(void)toggleGPU:(id)sender;
 -(void)togglePace:(id)sender;
+-(void)toggleAdvanced:(id)sender;
+-(void)setFullHDTrial:(BOOL)enabled;
+-(void)enableDefaultPace;
 -(void)presentTick:(id)timer;
 -(void)setDelayMs:(unsigned)ms;
 -(void)setLocalFPS:(unsigned)fps;
@@ -390,8 +394,11 @@ static void LabReleaseHeld(LabHeldImage f) {
         [self ensureDriver];return YES;
     }
 }
+-(void)setFullHDTrial:(BOOL)enabled { @synchronized(self){fullHDTrial=enabled;} }
+-(void)enableDefaultPace { @synchronized(self){paceEnabled=YES;pthread_mutex_lock(&diagnosticMutex);diagnostic.paceEnabled=1;pthread_mutex_unlock(&diagnosticMutex);} }
+-(void)toggleAdvanced:(id)sender { (void)sender;advancedVisible=!advancedVisible;[self showControls]; }
 -(void)toggleGPU:(id)sender {
-    (void)sender;
+    (void)sender;if(fullHDTrial)return;
     @synchronized(self){
         if(!gpuDisabled)gpuManualCPU=!gpuManualCPU;
         lastGPUVsync=0;
@@ -441,7 +448,7 @@ static void LabReleaseHeld(LabHeldImage f) {
 }
 -(void)setDelayMs:(unsigned)ms {
     @synchronized(self){
-        unsigned selected=(ms==30||ms==60||ms==120)?ms:0;
+        unsigned selected=fullHDTrial?0:((ms==30||ms==60||ms==120)?ms:0);
         if(selected==delayMs)return;
         /* A live adjustment discards only unpresented images. Do not
            reset the decoder, disconnect the sender or restart audio. */
@@ -625,6 +632,12 @@ static void LabReleaseHeld(LabHeldImage f) {
                 paceButton.frame=CGRectMake(8,104,220,38);
                 [paceButton addTarget:self action:@selector(togglePace:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:paceButton];paceButton.hidden=YES;
+                advancedButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
+                advancedButton.frame=CGRectMake(8,8,128,44);
+                [advancedButton setTitle:@"Ajustes" forState:UIControlStateNormal];
+                [advancedButton addTarget:self action:@selector(toggleAdvanced:) forControlEvents:UIControlEventTouchUpInside];
+                [view addSubview:advancedButton];advancedButton.hidden=YES;
+                fpsLabel.frame=CGRectMake(144,8,216,44);gpuButton.frame=CGRectMake(368,8,116,44);
                 [host addSubview:view];full=NO;
             }
             if(nextPixel){
@@ -699,20 +712,22 @@ static void LabReleaseHeld(LabHeldImage f) {
     unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
     liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:fps==24?3:fps==30?4:UISegmentedControlNoSegment;
     liveSync.selectedSegmentIndex=ms==30?1:ms==60?2:ms==120?3:0;
-    if(fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CACurrentMediaTime();fpsLabel.text=@"FPS local: medindo...";}
+    if(advancedVisible&&fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CACurrentMediaTime();fpsLabel.text=@"FPS local: medindo...";}
     BOOL failed;@synchronized(self){failed=gpuDisabled;}
     [gpuButton setTitle:failed?@"CPU (falha)":([self wantsGPU]?@"GPU ligada":@"CPU ligada") forState:UIControlStateNormal];
-    gpuButton.enabled=!failed&&ms<=60;gpuButton.hidden=NO;
+    gpuButton.enabled=!failed&&ms<=60&&!fullHDTrial;gpuButton.hidden=!advancedVisible;
     BOOL pacing;@synchronized(self){pacing=paceEnabled;}
-    paceButton.hidden=NO;paceButton.enabled=fps==30&&[self wantsGPU];
+    paceButton.hidden=!advancedVisible;paceButton.enabled=fps==30&&[self wantsGPU];
     [paceButton setTitle:pacing?@"Cadencia: regular":@"Cadencia: original" forState:UIControlStateNormal];
-    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=NO;liveSync.hidden=NO;fpsLabel.hidden=NO;
+    advancedButton.hidden=NO;[advancedButton setTitle:advancedVisible?@"Fechar ajustes":@"Ajustes" forState:UIControlStateNormal];
+    liveFPS.enabled=!fullHDTrial;liveSync.enabled=!fullHDTrial;
+    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=!advancedVisible;liveSync.hidden=!advancedVisible;fpsLabel.hidden=!advancedVisible;
     controlsTimer=[[NSTimer timerWithTimeInterval:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
     [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
 }
 -(void)hideControls {
     [self cancelControlsTimer];
-    paceButton.hidden=YES;gpuButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveFPS.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
+    advancedVisible=NO;advancedButton.hidden=YES;paceButton.hidden=YES;gpuButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveFPS.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
 }
 -(void)hideControlsTick:(NSTimer *)timer { if(timer==controlsTimer)[self hideControls]; }
 -(void)pinch:(UIPinchGestureRecognizer *)gesture {
@@ -752,7 +767,7 @@ static void LabReleaseHeld(LabHeldImage f) {
                 [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
-                audioButton=nil;exitButton=nil;gpuButton=nil;paceButton=nil;liveFPS=nil;liveSync=nil;fpsLabel=nil;
+                audioButton=nil;exitButton=nil;gpuButton=nil;paceButton=nil;advancedButton=nil;liveFPS=nil;liveSync=nil;fpsLabel=nil;
             }
         });
     }
@@ -784,6 +799,7 @@ struct LabLiveVideo {
     LabCropState cropState;
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
+    int fullHDTrial,hdBlocked;
     mach_timebase_info_data_t timebase;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
@@ -877,16 +893,33 @@ LabLiveVideo *lab_live_create(void) {
     v->sampleBytes=malloc(LAB_AVC_MAX_PACKET+65536);
     if(!v->sampleBytes){free(v);return NULL;}
     v->surface=[[LabLiveSurface alloc] init];
+    [v->surface enableDefaultPace];
     v->waitingIDR=1;
     v->presentationFPS=20;
     mach_timebase_info(&v->timebase);
     return v;
+}
+int lab_live_accepts_size(LabLiveVideo *v,size_t w,size_t h) {
+    if(!v||v->hdBlocked)return 0;
+    if(lab_live_size_allowed(w,h))return 1;
+    if(!v->fullHDTrial||!w||!h)return 0;
+    size_t major=w>h?w:h,minor=w>h?h:w;
+    return major<=1936&&minor<=1088;
+}
+void lab_live_set_fullhd_trial(LabLiveVideo *v,int enabled) {
+    if(!v)return;
+    v->fullHDTrial=!!enabled;[v->surface setFullHDTrial:v->fullHDTrial];
+    pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDTrial=v->fullHDTrial;pthread_mutex_unlock(&diagnosticMutex);
+}
+static void BlockFullHD(LabLiveVideo *v) {
+    if(v&&v->fullHDTrial){v->hdBlocked=1;pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDBlocked=1;pthread_mutex_unlock(&diagnosticMutex);}
 }
 void lab_live_set_pts(LabLiveVideo *v,uint64_t pts) { if(v)v->inputPts=pts; }
 void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inputLag=lagMs;v->inputLagValid=valid;} }
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
+        if(v->fullHDTrial)fps=15;
         if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }
@@ -929,7 +962,7 @@ static int SetupSession(LabLiveVideo *v) {
     v->waitingIDR=0;return 0;
 }
 int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
-    if(!v||!lab_live_size_allowed(v->width,v->height)){lab_diag_event(LAB_NODIMS,0);return -1;}
+    if(!v||!lab_live_accepts_size(v,v->width,v->height)){lab_diag_event(LAB_NODIMS,0);return -1;}
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
     lab_avc_packet p;
     lab_diag_event(LAB_CONVERT,0);
@@ -939,10 +972,10 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         unsigned sw=0,sh=0;
         if(p.config_changed&&v->session){lab_diag_event(LAB_RESET,0);ResetSession(v);}
         int parsed=lab_avc_dimensions(&v->config,&sw,&sh);
-        int tooLarge=!lab_live_size_allowed(sw,sh);
+        int tooLarge=!lab_live_accepts_size(v,sw,sh);
         lab_diag_sps(sw,sh,parsed,tooLarge);
         if(parsed||tooLarge){
-            v->configWidth=0;v->configHeight=0;result=parsed?-11:-12;goto done;
+            v->configWidth=0;v->configHeight=0;result=parsed?-11:-12;if(tooLarge&&!parsed)BlockFullHD(v);goto done;
         }
         v->configWidth=sw;v->configHeight=sh;
         lab_diag_format(sw,sh);
@@ -1023,7 +1056,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         }
         if([v->surface wantsGPU]&&CVPixelBufferGetPixelFormatType(v->pixel)==kCVPixelFormatType_32BGRA){
             size_t pw=CVPixelBufferGetWidth(v->pixel),ph=CVPixelBufferGetHeight(v->pixel),stride=CVPixelBufferGetBytesPerRow(v->pixel);
-            if(lab_live_size_allowed(pw,ph)&&stride>=4*pw&&stride<=8192){
+            if(lab_live_accepts_size(v,pw,ph)&&stride>=4*pw&&stride<=8192){
                 /* Only lock for the existing sparse crop check; no BGRA copy. */
                 if(v->cropWidth!=pw||v->cropHeight!=ph||!v->lastCropTick||
                     (v->timebase.denom&&(double)(now-v->lastCropTick)*v->timebase.numer/v->timebase.denom>=500000000.0)){
@@ -1039,6 +1072,8 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
                 }
             }
         }
+        /* Full HD trial is GPU-only: do not allocate a large UIImage. */
+        if(v->fullHDTrial){CVPixelBufferRelease(v->pixel);v->pixel=NULL;BlockFullHD(v);result=-14;goto done;}
         lab_diag_event(LAB_COPY,0);
         uint64_t copyStart=mach_absolute_time();
         UIImage *im=ImageFromPixel(v,v->pixel,now);
@@ -1050,6 +1085,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     } else lab_diag_event(LAB_EMPTY,0);
     goto done;
 failed:
+    BlockFullHD(v);
     ResetSession(v);
 done:
     if(result){lab_diag_event(LAB_BAD,result);if(result!=LAB_AVC_NO_CONFIG)v->errors++;}

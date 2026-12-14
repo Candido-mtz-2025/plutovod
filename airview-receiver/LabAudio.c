@@ -243,7 +243,7 @@ void lab_audio_pump(void) {
         started=1;
     }
 }
-void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
+LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
     unsigned busy=0,i,gen,depth;
     pthread_mutex_lock(&lock);
     for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
@@ -283,9 +283,12 @@ void lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
         double d=((double)lastEnqueuedPts-(double)videoPts)/1e6;
         if(fabs(d)<2000){feed=(int)d;feedValid=1;}
     }
+    if(out){
     fprintf(out," syncDelay=%u syncWaits=%u aqActualMaps=%u aqActualMissing=%u aqActualFallback=%u aqActualStatus=%d aqActualFlags=%u aqActualStart=%.0f aqNominalEnd=%.0f",delay_ms,delay_waits,timedMaps,timedMissing,timedFallback,(int)timedStatus,lastActualFlags,lastActualStart,(double)queued*GROUP_FRAMES);
     fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
         av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));
+    }
+    return (LabAudioSyncReading){av,valid,feed,feedValid,gen};
 }
 void lab_audio_log(FILE *out) {
     unsigned n,r,d,done,ct,spf,gap_count;float db;

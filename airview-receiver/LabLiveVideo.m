@@ -155,12 +155,14 @@ typedef OSStatus (*FormatFn)(CFAllocatorRef,UInt32,UInt32,UInt32,UInt32,const UI
     LabGLTextureTarget textureTarget;
     LabGLTextureCoords textureCoords;
     LabGLCacheFlush flushCache;
-    GLuint program,framebuffer,colorbuffer;
+    GLuint program,yuvProgram,framebuffer,colorbuffer;
+    GLint yuvY,yuvUV,yuvMatrix;
     GLint sampler;
     GLint bw,bh;
     CGSize drawableSize;
 }
 -(int)drawPixel:(CVPixelBufferRef)pixel pictureRect:(CGRect)rect;
+-(int)drawYUV:(CVPixelBufferRef)pixel pictureRect:(CGRect)rect;
 @end
 static GLuint LabShader(GLenum type,const char *source) {
     GLuint shader=glCreateShader(type);
@@ -223,7 +225,67 @@ static GLuint LabShader(GLenum type,const char *source) {
     if(bw<1||bh<1||glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return -11008;
     drawableSize=size;return 0;
 }
+/* RX53: video-range NV12 only. No CPU conversion or extra retained surfaces.
+   Two independent clean texture coordinates; retain input until glFinish. */
+-(int)drawYUV:(CVPixelBufferRef)pixel pictureRect:(CGRect)rect {
+    if(CVPixelBufferGetPlaneCount(pixel)!=2)return -11301;
+    EAGLContext *previous=[[EAGLContext currentContext] retain];
+    if(!context)context=[[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+    int status=-11302;
+    CFTypeRef texY=NULL,texUV=NULL;
+    double textureSec=0,finishSec=0,presentSec=0,flushSec=0;
+    if(context&&[EAGLContext setCurrentContext:context]){
+        status=[self prepare];
+        if(!status)status=[self prepareDrawable];
+        if(!status&&!yuvProgram){
+            GLuint vs=LabShader(GL_VERTEX_SHADER,"attribute vec2 position;attribute vec2 texcoord;attribute vec2 chromacoord;varying mediump vec2 uv;varying mediump vec2 cuv;void main(){gl_Position=vec4(position,0.0,1.0);uv=texcoord;cuv=chromacoord;}");
+            GLuint fs=LabShader(GL_FRAGMENT_SHADER,"precision mediump float;varying mediump vec2 uv;varying mediump vec2 cuv;uniform sampler2D planeY;uniform sampler2D planeUV;uniform mat3 conversion;void main(){float y=texture2D(planeY,uv).r-16.0/255.0;vec2 c=texture2D(planeUV,cuv).ra-vec2(128.0/255.0);gl_FragColor=vec4(clamp(conversion*vec3(y,c),0.0,1.0),1.0);}");
+            GLint ok=0;
+            if(vs&&fs){yuvProgram=glCreateProgram();if(yuvProgram){glAttachShader(yuvProgram,vs);glAttachShader(yuvProgram,fs);glBindAttribLocation(yuvProgram,0,"position");glBindAttribLocation(yuvProgram,1,"texcoord");glBindAttribLocation(yuvProgram,2,"chromacoord");glLinkProgram(yuvProgram);glGetProgramiv(yuvProgram,GL_LINK_STATUS,&ok);}}
+            if(vs)glDeleteShader(vs);if(fs)glDeleteShader(fs);
+            if(ok){yuvY=glGetUniformLocation(yuvProgram,"planeY");yuvUV=glGetUniformLocation(yuvProgram,"planeUV");yuvMatrix=glGetUniformLocation(yuvProgram,"conversion");}
+            if(!ok||yuvY<0||yuvUV<0||yuvMatrix<0){if(yuvProgram)glDeleteProgram(yuvProgram);yuvProgram=0;status=-11303;}
+        }
+        double stageStart=CACurrentMediaTime();
+        if(!status)status=makeTexture(kCFAllocatorDefault,cache,pixel,NULL,GL_TEXTURE_2D,GL_LUMINANCE,(GLsizei)CVPixelBufferGetWidthOfPlane(pixel,0),(GLsizei)CVPixelBufferGetHeightOfPlane(pixel,0),GL_LUMINANCE,GL_UNSIGNED_BYTE,0,&texY);
+        if(!status&&texY)status=makeTexture(kCFAllocatorDefault,cache,pixel,NULL,GL_TEXTURE_2D,GL_LUMINANCE_ALPHA,(GLsizei)CVPixelBufferGetWidthOfPlane(pixel,1),(GLsizei)CVPixelBufferGetHeightOfPlane(pixel,1),GL_LUMINANCE_ALPHA,GL_UNSIGNED_BYTE,1,&texUV);
+        textureSec=CACurrentMediaTime()-stageStart;
+        if(!status&&(!texY||!texUV||!textureName(texY)||!textureName(texUV)||textureTarget(texY)!=GL_TEXTURE_2D||textureTarget(texUV)!=GL_TEXTURE_2D))status=-11304;
+        if(!status){
+            GLfloat ll[2],lr[2],ur[2],ul[2],cl[2],cr[2],ct[2],cu[2];textureCoords(texY,ll,lr,ur,ul);textureCoords(texUV,cl,cr,ct,cu);
+            GLfloat x0=2.0*CGRectGetMinX(rect)/drawableSize.width-1.0,x1=2.0*CGRectGetMaxX(rect)/drawableSize.width-1.0;
+            GLfloat y0=1.0-2.0*CGRectGetMaxY(rect)/drawableSize.height,y1=1.0-2.0*CGRectGetMinY(rect)/drawableSize.height;
+            GLfloat pos[]={x0,y0,x1,y0,x0,y1,x1,y1};
+            GLfloat uv[]={ll[0],ll[1],lr[0],lr[1],ul[0],ul[1],ur[0],ur[1]};
+            GLfloat chroma[]={cl[0],cl[1],cr[0],cr[1],cu[0],cu[1],ct[0],ct[1]};
+            const GLfloat m709[]={1.1644f,1.1644f,1.1644f,0.0f,-0.2132f,2.1124f,1.7927f,-0.5329f,0.0f};
+            const GLfloat m601[]={1.1644f,1.1644f,1.1644f,0.0f,-0.3918f,2.0172f,1.5960f,-0.8130f,0.0f};
+            CFTypeRef matrix=CVBufferGetAttachment(pixel,kCVImageBufferYCbCrMatrixKey,NULL);
+            BOOL use601=matrix?CFEqual(matrix,kCVImageBufferYCbCrMatrix_ITU_R_601_4):MIN(CVPixelBufferGetWidth(pixel),CVPixelBufferGetHeight(pixel))<=576;
+            glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,bw,bh);
+            glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+            glUseProgram(yuvProgram);
+            GLuint names[]={textureName(texY),textureName(texUV)};
+            for(unsigned i=0;i<2;i++){glActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,names[i]);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);}
+            glUniform1i(yuvY,0);glUniform1i(yuvUV,1);glUniformMatrix3fv(yuvMatrix,1,GL_FALSE,use601?m601:m709);
+            glBindBuffer(GL_ARRAY_BUFFER,0);glEnableVertexAttribArray(0);glEnableVertexAttribArray(1);glEnableVertexAttribArray(2);
+            glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,pos);glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,0,uv);glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,0,chroma);
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+            stageStart=CACurrentMediaTime();glFinish();finishSec=CACurrentMediaTime()-stageStart;
+            GLenum error=glGetError();if(error)status=-(int)error;
+            glDisableVertexAttribArray(0);glDisableVertexAttribArray(1);glDisableVertexAttribArray(2);
+            glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);
+            glBindRenderbuffer(GL_RENDERBUFFER,colorbuffer);
+            stageStart=CACurrentMediaTime();if(!status&&![context presentRenderbuffer:GL_RENDERBUFFER])status=-11305;presentSec=CACurrentMediaTime()-stageStart;
+        }
+        stageStart=CACurrentMediaTime();if(texY)CFRelease(texY);if(texUV)CFRelease(texUV);if(cache&&flushCache)flushCache(cache,0);flushSec=CACurrentMediaTime()-stageStart;
+    }
+    [EAGLContext setCurrentContext:previous];[previous release];
+    if(!status){pthread_mutex_lock(&diagnosticMutex);diagnostic.gpuStageSamples++;diagnostic.gpuTextureTotalUs+=LabDurationUs(textureSec);diagnostic.gpuFinishTotalUs+=LabDurationUs(finishSec);diagnostic.gpuPresentTotalUs+=LabDurationUs(presentSec);diagnostic.gpuFlushTotalUs+=LabDurationUs(flushSec);pthread_mutex_unlock(&diagnosticMutex);}
+    return status;
+}
 -(int)drawPixel:(CVPixelBufferRef)pixel pictureRect:(CGRect)rect {
+    if(CVPixelBufferGetPixelFormatType(pixel)==kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)return [self drawYUV:pixel pictureRect:rect];
     EAGLContext *previous=[[EAGLContext currentContext] retain];
     if(!context)context=[[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
     int status=-11009;
@@ -294,6 +356,7 @@ static GLuint LabShader(GLenum type,const char *source) {
         glFinish();
         if(cache){if(flushCache)flushCache(cache,0);CFRelease(cache);cache=NULL;}
         if(program)glDeleteProgram(program);
+        if(yuvProgram)glDeleteProgram(yuvProgram);
         if(framebuffer)glDeleteFramebuffers(1,&framebuffer);
         if(colorbuffer)glDeleteRenderbuffers(1,&colorbuffer);
     }
@@ -846,7 +909,7 @@ struct LabLiveVideo {
     LabCropState cropState;
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
-    int fullHDTrial,hdBlocked;
+    int fullHDTrial,hdBlocked,yuvTrial;
     mach_timebase_info_data_t timebase;
     CFTypeRef session;
     CMFormatDescriptionRef fmt;
@@ -958,6 +1021,7 @@ void lab_live_set_fullhd_trial(LabLiveVideo *v,int enabled) {
     v->fullHDTrial=!!enabled;[v->surface setFullHDTrial:v->fullHDTrial];
     pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDTrial=v->fullHDTrial;pthread_mutex_unlock(&diagnosticMutex);
 }
+void lab_live_set_yuv_trial(LabLiveVideo *v,int enabled) { if(v)v->yuvTrial=!!enabled&&v->fullHDTrial; }
 static void BlockFullHD(LabLiveVideo *v) {
     if(v&&v->fullHDTrial){v->hdBlocked=1;pthread_mutex_lock(&diagnosticMutex);diagnostic.fullHDBlocked=1;pthread_mutex_unlock(&diagnosticMutex);}
 }
@@ -1000,7 +1064,7 @@ static int SetupSession(LabLiveVideo *v) {
     OSStatus status=v->format(NULL,kCMVideoCodecType_H264,v->configWidth,v->configHeight,0x61766343,avcc,n,NULL,&v->fmt);
     if(status||!v->fmt){lab_diag_vt(status?status:-10001,0);return -1;}
     NSDictionary *attrs=[NSDictionary dictionaryWithObjectsAndKeys:
-       [NSNumber numberWithUnsignedInt:kCVPixelFormatType_32BGRA],(NSString *)kCVPixelBufferPixelFormatTypeKey,
+       [NSNumber numberWithUnsignedInt:(v->yuvTrial?kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:kCVPixelFormatType_32BGRA)],(NSString *)kCVPixelBufferPixelFormatTypeKey,
        [NSNumber numberWithUnsignedInt:v->configWidth],(NSString *)kCVPixelBufferWidthKey,
        [NSNumber numberWithUnsignedInt:v->configHeight],(NSString *)kCVPixelBufferHeightKey,nil];
     OutputRecord cb={Output,v};
@@ -1066,7 +1130,11 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         /* Higher rates are experimental and allowed only on the direct
            GPU route. The CPU route retains all RX42 safety ceilings,
            including after automatic fallback or positive video delay. */
-        BOOL directGPU=[v->surface wantsGPU]&&CVPixelBufferGetPixelFormatType(v->pixel)==kCVPixelFormatType_32BGRA;
+        OSType actual=CVPixelBufferGetPixelFormatType(v->pixel);
+        pthread_mutex_lock(&diagnosticMutex);diagnostic.pixelFormat=(unsigned)actual;pthread_mutex_unlock(&diagnosticMutex);
+        BOOL yuv=v->yuvTrial&&actual==kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange&&CVPixelBufferGetPlaneCount(v->pixel)==2;
+        if(v->yuvTrial&&!yuv){CVPixelBufferRelease(v->pixel);v->pixel=NULL;BlockFullHD(v);result=-15;goto done;}
+        BOOL directGPU=[v->surface wantsGPU]&&(actual==kCVPixelFormatType_32BGRA||yuv);
         if(!directGPU){
             if(limit>18&&v->presentationFPS!=20)limit=18;
             if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18&&v->presentationFPS!=20)limit=15;
@@ -1106,7 +1174,17 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             }
             v->copyBudget-=period;
         }
-        if([v->surface wantsGPU]&&CVPixelBufferGetPixelFormatType(v->pixel)==kCVPixelFormatType_32BGRA){
+        if(yuv&&directGPU){
+            size_t pw=CVPixelBufferGetWidth(v->pixel),ph=CVPixelBufferGetHeight(v->pixel);
+            size_t yw=CVPixelBufferGetWidthOfPlane(v->pixel,0),yh=CVPixelBufferGetHeightOfPlane(v->pixel,0),cw=CVPixelBufferGetWidthOfPlane(v->pixel,1),ch=CVPixelBufferGetHeightOfPlane(v->pixel,1);
+            size_t ys=CVPixelBufferGetBytesPerRowOfPlane(v->pixel,0),cs=CVPixelBufferGetBytesPerRowOfPlane(v->pixel,1);
+            if(lab_live_accepts_size(v,pw,ph)&&pw==yw&&ph==yh&&cw==(pw+1)/2&&ch==(ph+1)/2&&ys>=yw&&cs>=2*cw&&ys<=8192&&cs<=8192&&[v->surface submitPixel:v->pixel inset:CGSizeZero pts:v->inputPts]){
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.copyBytes=0;diagnostic.sourceBytes=(unsigned)(ys*yh+cs*ch);diagnostic.copyUs=0;pthread_mutex_unlock(&diagnosticMutex);
+                CVPixelBufferRelease(v->pixel);v->pixel=NULL;v->decoded++;v->pixelWidth=(unsigned)pw;v->pixelHeight=(unsigned)ph;lab_diag_event(LAB_IMAGE,0);goto done;
+            }
+            CVPixelBufferRelease(v->pixel);v->pixel=NULL;BlockFullHD(v);result=-16;goto done;
+        }
+        if([v->surface wantsGPU]&&actual==kCVPixelFormatType_32BGRA){
             size_t pw=CVPixelBufferGetWidth(v->pixel),ph=CVPixelBufferGetHeight(v->pixel),stride=CVPixelBufferGetBytesPerRow(v->pixel);
             if(lab_live_accepts_size(v,pw,ph)&&stride>=4*pw&&stride<=8192){
                 /* Only lock for the existing sparse crop check; no BGRA copy. */

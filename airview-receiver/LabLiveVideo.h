@@ -11,6 +11,7 @@ static inline int lab_live_size_allowed(size_t w,size_t h) {
 }
 typedef struct LabLiveVideo LabLiveVideo;
 void lab_live_set_fullhd_trial(LabLiveVideo *v,int enabled);
+void lab_live_set_yuv_trial(LabLiveVideo *v,int enabled);
 int lab_live_accepts_size(LabLiveVideo *v,size_t w,size_t h);
 /* Calls to this API must be serialized by the receiver. Never call from a
  * VideoToolbox callback. Presentation is asynchronous and bounded. */
@@ -41,7 +42,7 @@ typedef struct {
     int stage,lastResult;
     uint64_t presentPts,presentTick;
     unsigned catchup,catchupEntries,catchupSkips,copyFPS,selectedFPS;
-    unsigned decodeUs,copyUs,decodeSamples,copySamples,copyBytes,sourceBytes;
+    unsigned decodeUs,copyUs,decodeSamples,copySamples,copyBytes,sourceBytes,pixelFormat;
     uint64_t decodeTotalUs,copyTotalUs,vtSubmitTotalUs,vtWaitTotalUs;
     unsigned gpuActive,gpuFrames,gpuRenderUs,gpuRenderSamples,gpuRenderFailures;
     uint64_t gpuRenderTotalUs;

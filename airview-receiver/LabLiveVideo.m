@@ -296,8 +296,11 @@ static GLuint LabShader(GLenum type,const char *source) {
     if(gpuView){[gpuView removeFromSuperview];[gpuView release];gpuView=nil;}
 }
 -(int)setPixel:(CVPixelBufferRef)pixel inset:(CGSize)value {
-    imageSize=CGSizeMake(CVPixelBufferGetWidth(pixel),CVPixelBufferGetHeight(pixel));inset=value;
-    [self setNeedsLayout];[self layoutIfNeeded];
+    CGSize incoming=CGSizeMake(CVPixelBufferGetWidth(pixel),CVPixelBufferGetHeight(pixel));
+    if(!CGSizeEqualToSize(imageSize,incoming)||!CGSizeEqualToSize(inset,value)){
+        imageSize=incoming;inset=value;[self setNeedsLayout];
+    }
+    [self layoutIfNeeded];
     if(!gpuView){
         gpuView=[[LabGPUView alloc] initWithFrame:self.bounds];
         gpuView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
@@ -387,7 +390,7 @@ static void LabReleaseHeld(LabHeldImage f) {
             if(pending){[pending release];pending=nil;dropped++;}
             [self appendHeld:(LabHeldImage){nil,value,pts,mach_absolute_time(),CVPixelBufferRetain(pixel)}];
         }else{
-            if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;}
+            if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;pthread_mutex_lock(&diagnosticMutex);diagnostic.pendingReplace++;pthread_mutex_unlock(&diagnosticMutex);}
             if(pending){[pending release];pending=nil;dropped++;}
             pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;
         }
@@ -432,8 +435,8 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)changeLocalSync:(id)sender {
     (void)sender;
     NSInteger i=liveSync.selectedSegmentIndex;
-    if(i<0||i>3)return;
-    const unsigned delays[]={0,30,60,120};
+    if(i<0||i>2)return;
+    const unsigned delays[]={0,30,60};
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveSync" object:[NSNumber numberWithUnsignedInt:delays[i]]];
     [self showControls];
 }
@@ -607,15 +610,9 @@ static void LabReleaseHeld(LabHeldImage f) {
                 [exitButton setTitle:@"Sair" forState:UIControlStateNormal];
                 [exitButton addTarget:self action:@selector(exitFull:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:exitButton];exitButton.hidden=YES;
-                liveFPS=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"15",@"18",@"20",@"24",@"30 FPS",nil]] autorelease];
-                liveFPS.frame=CGRectMake(8,60,view.bounds.size.width/2-12,38);
-                liveFPS.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleRightMargin;
-                liveFPS.segmentedControlStyle=UISegmentedControlStyleBar;
-                [liveFPS addTarget:self action:@selector(changeLocalFPS:) forControlEvents:UIControlEventValueChanged];
-                [view addSubview:liveFPS];liveFPS.hidden=YES;
-                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30",@"+60",@"+120 CPU",nil]] autorelease];
-                liveSync.frame=CGRectMake(view.bounds.size.width/2+4,60,view.bounds.size.width/2-12,38);
-                liveSync.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleLeftMargin;
+                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30 ms",@"+60 ms",nil]] autorelease];
+                liveSync.frame=CGRectMake(8,60,view.bounds.size.width-16,38);
+                liveSync.autoresizingMask=UIViewAutoresizingFlexibleWidth;
                 liveSync.segmentedControlStyle=UISegmentedControlStyleBar;
                 [liveSync addTarget:self action:@selector(changeLocalSync:) forControlEvents:UIControlEventValueChanged];
                 [view addSubview:liveSync];liveSync.hidden=YES;
@@ -624,20 +621,12 @@ static void LabReleaseHeld(LabHeldImage f) {
                 fpsLabel.textColor=[UIColor whiteColor];fpsLabel.font=[UIFont systemFontOfSize:16];
                 fpsLabel.textAlignment=UITextAlignmentCenter;
                 [view addSubview:fpsLabel];fpsLabel.hidden=YES;
-                gpuButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
-                gpuButton.frame=CGRectMake(256,8,116,44);
-                [gpuButton addTarget:self action:@selector(toggleGPU:) forControlEvents:UIControlEventTouchUpInside];
-                [view addSubview:gpuButton];gpuButton.hidden=YES;
-                paceButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
-                paceButton.frame=CGRectMake(8,104,220,38);
-                [paceButton addTarget:self action:@selector(togglePace:) forControlEvents:UIControlEventTouchUpInside];
-                [view addSubview:paceButton];paceButton.hidden=YES;
                 advancedButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
                 advancedButton.frame=CGRectMake(8,8,128,44);
                 [advancedButton setTitle:@"Ajustes" forState:UIControlStateNormal];
                 [advancedButton addTarget:self action:@selector(toggleAdvanced:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:advancedButton];advancedButton.hidden=YES;
-                fpsLabel.frame=CGRectMake(144,8,216,44);gpuButton.frame=CGRectMake(368,8,116,44);
+                fpsLabel.frame=CGRectMake(144,8,216,44);
                 [host addSubview:view];full=NO;
             }
             if(nextPixel){
@@ -711,7 +700,7 @@ static void LabReleaseHeld(LabHeldImage f) {
     [self cancelControlsTimer];
     unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
     liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:fps==24?3:fps==30?4:UISegmentedControlNoSegment;
-    liveSync.selectedSegmentIndex=ms==30?1:ms==60?2:ms==120?3:0;
+    liveSync.selectedSegmentIndex=ms==30?1:ms==60?2:0;
     if(advancedVisible&&fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CACurrentMediaTime();fpsLabel.text=@"FPS local: medindo...";}
     BOOL failed;@synchronized(self){failed=gpuDisabled;}
     [gpuButton setTitle:failed?@"CPU (falha)":([self wantsGPU]?@"GPU ligada":@"CPU ligada") forState:UIControlStateNormal];
@@ -721,7 +710,7 @@ static void LabReleaseHeld(LabHeldImage f) {
     [paceButton setTitle:pacing?@"Cadencia: regular":@"Cadencia: original" forState:UIControlStateNormal];
     advancedButton.hidden=NO;[advancedButton setTitle:advancedVisible?@"Fechar ajustes":@"Ajustes" forState:UIControlStateNormal];
     liveFPS.enabled=!fullHDTrial;liveSync.enabled=!fullHDTrial;
-    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=!advancedVisible;liveSync.hidden=!advancedVisible;fpsLabel.hidden=!advancedVisible;
+    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=YES;liveSync.hidden=!advancedVisible||fullHDTrial;fpsLabel.hidden=!advancedVisible;
     controlsTimer=[[NSTimer timerWithTimeInterval:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
     [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
 }
@@ -1043,10 +1032,12 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             else {
                 double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
                 v->copyBudget+=elapsed;
-                if(v->copyBudget>period*1.25)v->copyBudget=period*1.25;
+                double cap=period*((v->fullHDTrial&&directGPU&&!v->catchup)?2.0:1.25);
+                if(v->copyBudget>cap)v->copyBudget=cap;
             }
             v->lastCopyTick=now;
-            if(v->copyBudget<period*0.75){
+            double threshold=period*((v->fullHDTrial&&directGPU&&!v->catchup)?0.5:0.75);
+            if(v->copyBudget<threshold){
                 CVPixelBufferRelease(v->pixel);v->pixel=NULL;
                 v->decoded++;lab_diag_event(LAB_COPY_SKIP,0);
                 if(v->catchup){pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupSkips++;pthread_mutex_unlock(&diagnosticMutex);}

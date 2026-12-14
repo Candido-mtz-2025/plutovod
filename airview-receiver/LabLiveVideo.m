@@ -908,7 +908,7 @@ void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inpu
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
-        if(v->fullHDTrial)fps=15;
+        if(v->fullHDTrial)fps=(fps==18)?18:15;
         if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }
@@ -978,6 +978,7 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
     if(!status)status=CMSampleBufferCreate(NULL,block,true,NULL,NULL,v->fmt,1,0,NULL,1,&n,&sample);
     v->callbackStatus=0;
     uint64_t decodeStart=mach_absolute_time();
+    unsigned submitUs=0,waitUs=0;
     if(!status){
         lab_diag_event(LAB_DECODE,0);
         /* Legacy timing dictionary used by the on-device sequence fixture. */
@@ -986,11 +987,13 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             [NSNumber numberWithDouble:t],@"VideoDisplay_TIME",
             [NSNumber numberWithDouble:t],@"VideoDisplay_DTS",
             [NSNumber numberWithDouble:t],@"VideoDisplay_PTS",nil];
+        uint64_t submitStart=mach_absolute_time();
         status=v->decode(v->session,sample,0,(CFDictionaryRef)timing,0);
-        if(!status){lab_diag_event(LAB_WAIT,0);status=v->wait(v->session);}
+        submitUs=ElapsedUs(v,submitStart);
+        if(!status){lab_diag_event(LAB_WAIT,0);uint64_t waitStart=mach_absolute_time();status=v->wait(v->session);waitUs=ElapsedUs(v,waitStart);}
     }
     unsigned decodeUs=ElapsedUs(v,decodeStart);
-    pthread_mutex_lock(&diagnosticMutex);diagnostic.decodeUs=decodeUs;diagnostic.decodeTotalUs+=decodeUs;diagnostic.decodeSamples++;pthread_mutex_unlock(&diagnosticMutex);
+    pthread_mutex_lock(&diagnosticMutex);diagnostic.decodeUs=decodeUs;diagnostic.decodeTotalUs+=decodeUs;diagnostic.vtSubmitTotalUs+=submitUs;diagnostic.vtWaitTotalUs+=waitUs;diagnostic.decodeSamples++;pthread_mutex_unlock(&diagnosticMutex);
     if(sample)CFRelease(sample);
     if(block)CFRelease(block);
     if(status||v->callbackStatus){lab_diag_vt(status,v->callbackStatus);result=-13;goto failed;}

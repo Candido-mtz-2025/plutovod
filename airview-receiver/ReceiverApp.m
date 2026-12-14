@@ -27,7 +27,10 @@
     CFTimeInterval lastSyncReset;
     BOOL requirePin,sessionRequirePin;
     UISegmentedControl *videoSync;
-    UIButton *profileButtons[3],*advancedSettings;
+    UIButton *profileButtons[3],*advancedSettings,*turboButton;
+    BOOL turboHD;
+    NSInteger normalSyncChoice;
+    unsigned memoryWarnings;
     NSInteger selectedProfile;
     BOOL advancedOpen;
     unsigned syncWindow,syncSamples;
@@ -56,6 +59,10 @@
 -(void)updateSettings;
 -(void)qualityChanged:(id)sender;
 -(void)toggleAdvancedSettings:(id)sender;
+-(void)toggleTurbo:(id)sender;
+-(void)savePreferences;
+-(void)restoreSafeProfile;
+-(void)loadPreferences;
 -(void)changeVideoSync:(id)sender;
 -(void)changeLiveFPS:(NSNotification *)n;
 -(void)changeLiveSync:(NSNotification *)n;
@@ -129,9 +136,40 @@ static void hls_float_disabled(void *ctx,float value) { (void)ctx;(void)value; }
 static void hls_info_disabled(void *ctx,playback_info_t *info) { (void)ctx;if(info){memset(info,0,sizeof(*info));info->duration=-1.0;} }
 static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 @implementation Receiver
+-(void)loadPreferences {
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];
+    [d registerDefaults:[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInteger:0],@"AVProfile",
+        [NSNumber numberWithInteger:2],@"AVSync",
+        [NSNumber numberWithBool:NO],@"AVTurbo",
+        [NSNumber numberWithBool:NO],@"AVPin",
+        [NSNumber numberWithBool:NO],@"AVAutoSync",nil]];
+    selectedProfile=[d integerForKey:@"AVProfile"];
+    if(selectedProfile<0||selectedProfile>2)selectedProfile=0;
+    normalSyncChoice=[d integerForKey:@"AVSync"];
+    if(normalSyncChoice<0||normalSyncChoice>2)normalSyncChoice=2;
+    turboHD=[d boolForKey:@"AVTurbo"];requirePin=[d boolForKey:@"AVPin"];autoSync=[d boolForKey:@"AVAutoSync"];
+    /* If a Full HD session did not stop cleanly, start from the safe profile.
+       Do not auto-start the receiver or reattempt a potentially failing mode. */
+    if([d boolForKey:@"AVHDActive"]){selectedProfile=0;turboHD=NO;[d setBool:NO forKey:@"AVHDActive"];[self savePreferences];}
+}
+-(void)savePreferences {
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];
+    [d setInteger:selectedProfile forKey:@"AVProfile"];[d setInteger:normalSyncChoice forKey:@"AVSync"];
+    [d setBool:turboHD forKey:@"AVTurbo"];[d setBool:requirePin forKey:@"AVPin"];[d setBool:autoSync forKey:@"AVAutoSync"];
+    [d synchronize];
+}
+-(void)restoreSafeProfile {
+    selectedProfile=0;turboHD=NO;normalSyncChoice=2;videoSync.selectedSegmentIndex=2;
+    [self savePreferences];[self updateSettings];
+}
+-(void)toggleTurbo:(id)sender {
+    (void)sender;if(raop||selectedProfile!=2)return;
+    turboHD=!turboHD;[self savePreferences];[self updateSettings];
+}
 -(void)updateSettings {
     BOOL show=settingsOpen,details=show&&advancedOpen;
-    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",@"1080p  /  15 FPS  -  Experimental",nil];
+    NSArray *titles=[NSArray arrayWithObjects:@"480p  /  30 FPS  -  Fluidez",@"720p  /  30 FPS  -  HD",turboHD?@"1080p  /  18 FPS  -  Turbo":@"1080p  /  15 FPS  -  Experimental",nil];
     for(NSInteger i=0;i<3;i++){
         UIButton *b=profileButtons[i];
         b.hidden=!show;b.enabled=!raop;
@@ -140,19 +178,23 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     }
     advancedSettings.hidden=!show;
     [advancedSettings setTitle:advancedOpen?@"Ocultar ajustes avancados":@"Ajustes avancados" forState:UIControlStateNormal];
-    videoSync.hidden=!details;pinToggle.hidden=!details;autoButton.hidden=!details;
+    videoSync.hidden=!details||selectedProfile==2;pinToggle.hidden=!details;autoButton.hidden=!details;
+    turboButton.hidden=!details||selectedProfile!=2;
+    [turboButton setTitle:turboHD?@"Turbo Full HD: 18 FPS (experimental)":@"Full HD: 15 FPS - toque para Turbo 18" forState:UIControlStateNormal];
+    [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
     [settingsButton setTitle:show?@"Fechar":@"Ajustes" forState:UIControlStateNormal];
     videoSync.enabled=selectedProfile!=2;
     [autoButton setTitle:autoSync?@"Auto som: ligado":@"Auto som: desligado" forState:UIControlStateNormal];
 }
 -(void)toggleSettings:(id)sender { (void)sender;if(raop)return;settingsOpen=!settingsOpen;advancedOpen=NO;[self updateSettings]; }
 -(void)toggleAdvancedSettings:(id)sender { (void)sender;if(raop)return;advancedOpen=!advancedOpen;[self updateSettings]; }
--(void)toggleAutoSync:(id)sender { (void)sender;autoSync=!autoSync;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();[self updateSettings]; }
--(void)qualityChanged:(id)sender { if(raop)return;NSInteger q=[(UIButton *)sender tag];if(q<0||q>2)return;selectedProfile=q;videoSync.selectedSegmentIndex=q==2?0:2;[self updateSettings]; }
+-(void)toggleAutoSync:(id)sender { (void)sender;autoSync=!autoSync;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();[self savePreferences];[self updateSettings]; }
+-(void)qualityChanged:(id)sender { if(raop)return;NSInteger q=[(UIButton *)sender tag];if(q<0||q>2)return;selectedProfile=q;videoSync.selectedSegmentIndex=q==2?0:normalSyncChoice;[self savePreferences];[self updateSettings]; }
 -(void)changeVideoSync:(id)sender {
     (void)sender;
     if(fullHDTrial&&raop){videoSync.selectedSegmentIndex=0;return;}
     NSInteger choice=videoSync.selectedSegmentIndex;
+    if(selectedProfile!=2&&choice>=0&&choice<=2){normalSyncChoice=choice;[self savePreferences];}
     @synchronized(videoLock){if(video&&!stopping)lab_live_set_video_delay(video,choice==1?30:choice==2?60:0);}
 }
 -(void)changeLiveFPS:(NSNotification *)n {
@@ -183,23 +225,23 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     status.font=[UIFont boldSystemFontOfSize:21];
     status.text=@"AirView\nPronto para conectar";
     [controller.view addSubview:status];
-    toggle=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    toggle=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
     toggle.frame=CGRectMake(12,85,window.bounds.size.width-152,44);
     toggle.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
     [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:toggle];
-    settingsButton=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    settingsButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
     settingsButton.frame=CGRectMake(window.bounds.size.width-128,85,116,44);settingsButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
     [settingsButton addTarget:self action:@selector(toggleSettings:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:settingsButton];
-    pinToggle=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    pinToggle=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
     pinToggle.frame=CGRectMake(12,426,window.bounds.size.width/2-18,44);
     pinToggle.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleRightMargin;
-    requirePin=NO;
+    [self loadPreferences];
     [pinToggle setTitle:@"Codigo: desligado" forState:UIControlStateNormal];
     [pinToggle addTarget:self action:@selector(togglePin:) forControlEvents:UIControlEventTouchUpInside];
     [controller.view addSubview:pinToggle];
-    selectedProfile=0;settingsOpen=YES;
+    settingsOpen=YES;
     for(NSInteger i=0;i<3;i++){
         UIButton *b=[[UIButton buttonWithType:UIButtonTypeCustom] retain];profileButtons[i]=b;
         b.frame=CGRectMake(12,148+i*56,window.bounds.size.width-24,48);
@@ -210,18 +252,27 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         [b addTarget:self action:@selector(qualityChanged:) forControlEvents:UIControlEventTouchUpInside];
         [controller.view addSubview:b];
     }
-    advancedSettings=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    advancedSettings=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
     advancedSettings.frame=CGRectMake(12,320,window.bounds.size.width-24,42);
     advancedSettings.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     [advancedSettings addTarget:self action:@selector(toggleAdvancedSettings:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:advancedSettings];
     videoSync=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30 ms",@"+60 ms",nil]];
     videoSync.frame=CGRectMake(12,374,window.bounds.size.width-24,42);
-    videoSync.autoresizingMask=UIViewAutoresizingFlexibleWidth;videoSync.selectedSegmentIndex=2;
+    videoSync.autoresizingMask=UIViewAutoresizingFlexibleWidth;videoSync.selectedSegmentIndex=selectedProfile==2?0:normalSyncChoice;
     [videoSync addTarget:self action:@selector(changeVideoSync:) forControlEvents:UIControlEventValueChanged];[controller.view addSubview:videoSync];
-    autoButton=[[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    autoButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
     autoButton.frame=CGRectMake(window.bounds.size.width/2+6,426,window.bounds.size.width/2-18,44);
     autoButton.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleLeftMargin;
     [autoButton addTarget:self action:@selector(toggleAutoSync:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:autoButton];
+    turboButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    turboButton.frame=CGRectMake(12,374,window.bounds.size.width-24,42);turboButton.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    [turboButton addTarget:self action:@selector(toggleTurbo:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:turboButton];
+    NSArray *controls=[NSArray arrayWithObjects:toggle,settingsButton,pinToggle,advancedSettings,autoButton,turboButton,nil];
+    for(UIButton *b in controls){
+        b.backgroundColor=b==toggle?[UIColor colorWithRed:0.12 green:0.38 blue:0.70 alpha:1]:[UIColor colorWithRed:0.16 green:0.22 blue:0.31 alpha:1];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:[UIColor lightGrayColor] forState:UIControlStateDisabled];
+        b.titleLabel.font=[UIFont boldSystemFontOfSize:17];b.layer.cornerRadius=8;b.clipsToBounds=YES;
+    }
     [self updateSettings];
     window.rootViewController=controller;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(restartAudio:) name:@"LabRestartAudio" object:nil];
@@ -234,6 +285,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     (void)sender;if(raop)return;
     requirePin=!requirePin;
     [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
+    [self savePreferences];
 }
 -(const char *)password:(int *)len {
     *len=sessionRequirePin?-1:0;return NULL;
@@ -301,7 +353,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 47\nAguardando nova conexao.";
+                        status.text=@"AirView 48\nAguardando nova conexao.";
                     }
                 }
             });
@@ -318,7 +370,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(raop){[self stop];return;}
     if([UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
     sessionRequirePin=requirePin;pinToggle.enabled=NO;
-    fullHDTrial=selectedProfile==2;
+    fullHDTrial=selectedProfile==2;memoryWarnings=0;
+    if(fullHDTrial){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setBool:YES forKey:@"AVHDActive"];[d synchronize];}
     if(fullHDTrial)videoSync.selectedSegmentIndex=0;
     settingsOpen=advancedOpen=NO;[self updateSettings];settingsButton.enabled=NO;
     syncBadStreak=syncRepairs=syncGeneration=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();
@@ -342,7 +395,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView 47";
+    const char *name="AirView 48";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -379,7 +432,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     int widths[]={854,1280,1920}, heights[]={480,720,1080};
     NSInteger q=selectedProfile;
     if(q<0||q>2)q=0;
-    const unsigned fps[]={30,30,15};
+    const unsigned fps[]={30,30,turboHD?18u:15u};
     lab_live_set_fullhd_trial(video,fullHDTrial);
     lab_live_set_presentation_limit(video,fps[q]);
     lab_live_set_video_delay(video,syncChoice==1?30:syncChoice==2?60:0);
@@ -450,6 +503,17 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 task_basic_info_data_t mem;mach_msg_type_number_t memCount=TASK_BASIC_INFO_COUNT;
                 kern_return_t memStatus=task_info(mach_task_self(),TASK_BASIC_INFO,(task_info_t)&mem,&memCount);
                 fprintf(diagnosticLog," pendingReplace=%u budgetSkip=%u residentKB=%lu memoryStatus=%d syncWindowBad=%u syncWindowSamples=%u",d.pendingReplace,d.skippedCopies,memStatus==KERN_SUCCESS?(unsigned long)(mem.resident_size/1024):0,(int)memStatus,syncBadStreak,syncSamples);
+                /* Host free/inactive pages are descriptive, not an allocation budget.
+                   IOSurface/decoder memory may not appear in task resident size. */
+                mach_port_t host=mach_host_self();
+                vm_statistics_data_t vm;mach_msg_type_number_t vmCount=HOST_VM_INFO_COUNT;
+                vm_size_t pageSize=0;
+                kern_return_t vmStatus=host_statistics(host,HOST_VM_INFO,(host_info_t)&vm,&vmCount);
+                kern_return_t pageStatus=host_page_size(host,&pageSize);
+                mach_port_deallocate(mach_task_self(),host);
+                unsigned long freeKB=0,inactiveKB=0;
+                if(vmStatus==KERN_SUCCESS&&pageStatus==KERN_SUCCESS){freeKB=(unsigned long)((uint64_t)vm.free_count*pageSize/1024);inactiveKB=(unsigned long)((uint64_t)vm.inactive_count*pageSize/1024);}
+                fprintf(diagnosticLog," turboHD=%u sysFreeKB=%lu sysInactiveKB=%lu vmStatus=%d pageStatus=%d memWarnings=%u vtSubmitAvgUs=%u vtWaitAvgUs=%u",fullHDTrial&&turboHD?1:0,freeKB,inactiveKB,(int)vmStatus,(int)pageStatus,memoryWarnings,dc?(unsigned)((d.vtSubmitTotalUs-lastDiag.vtSubmitTotalUs)/dc):0,dc?(unsigned)((d.vtWaitTotalUs-lastDiag.vtWaitTotalUs)/dc):0);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);
@@ -467,7 +531,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         syncBadStreak=0;for(unsigned bit=0;bit<12;bit++)syncBadStreak+=(syncWindow>>bit)&1u;
         syncGeneration=reading.generation;
         if(autoSync&&!fullHDTrial&&!syncRepairs&&syncSamples>=12&&bad&&syncBadStreak>=8&&now-lastSyncReset>=30){syncRepairs++;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=now;lab_audio_flush();}
-        if(hdFailed){[self stop];status.text=@"Full HD interrompido\nPerfil estavel selecionado.";return;}
+        if(hdFailed){[self restoreSafeProfile];[self stop];status.text=@"Full HD interrompido\nPerfil estavel selecionado.";return;}
         lastDiag=d;
         lastFrames=st.decoded;lastPresented=st.presented;lastStats=now;
     }
@@ -498,12 +562,12 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     }
     [UIApplication sharedApplication].idleTimerDisabled=NO;
     pinToggle.enabled=YES;settingsButton.enabled=YES;
-    if(fullHDTrial){selectedProfile=0;videoSync.selectedSegmentIndex=2;}
+    if(fullHDTrial){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setBool:NO forKey:@"AVHDActive"];[d synchronize];}
     fullHDTrial=NO;settingsOpen=YES;advancedOpen=NO;[self updateSettings];
     status.text=@"Receptor parado";
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
 }
--(void)applicationDidReceiveMemoryWarning:(UIApplication *)app { (void)app;if(raop&&fullHDTrial){[self stop];status.text=@"Full HD interrompido: memoria\nPerfil estavel restaurado.";} }
+-(void)applicationDidReceiveMemoryWarning:(UIApplication *)app { (void)app;memoryWarnings++;if(raop&&fullHDTrial){if(diagnosticLog){fprintf(diagnosticLog," memWarnings=%u fullHDMemoryStop=1\n",memoryWarnings);fflush(diagnosticLog);}[self restoreSafeProfile];[self stop];status.text=@"Full HD interrompido: memoria\nPerfil estavel restaurado.";} }
 -(void)applicationWillResignActive:(UIApplication *)app { (void)app;[self stop]; }
 -(void)applicationWillTerminate:(UIApplication *)app { (void)app;[self stop]; }
 @end

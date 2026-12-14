@@ -42,7 +42,7 @@ typedef struct {
     uint64_t presentPts,presentTick;
     unsigned catchup,catchupEntries,catchupSkips,copyFPS,selectedFPS;
     unsigned decodeUs,copyUs,decodeSamples,copySamples,copyBytes,sourceBytes;
-    uint64_t decodeTotalUs,copyTotalUs;
+    uint64_t decodeTotalUs,copyTotalUs,vtSubmitTotalUs,vtWaitTotalUs;
     unsigned gpuActive,gpuFrames,gpuRenderUs,gpuRenderSamples,gpuRenderFailures;
     uint64_t gpuRenderTotalUs;
     int gpuRenderStatus;

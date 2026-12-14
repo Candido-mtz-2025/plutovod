@@ -20,6 +20,45 @@
 
 static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
 static LabDiag diagnostic;
+static double cbLastStart,cbLastEnd;
+static uint64_t cbLastPts;
+static unsigned cbActive;
+static unsigned LabDurationUs(double seconds) {
+    return seconds>=0.0&&seconds<=60.0?(unsigned)(seconds*1000000.0):0;
+}
+void lab_diag_cb_begin(double now,uint64_t pts) {
+    pthread_mutex_lock(&diagnosticMutex);
+    if(cbActive){
+        diagnostic.cbOverlap++;
+        cbLastStart=cbLastEnd=0;cbLastPts=0;
+    }else{
+        if(cbLastStart>0&&now>=cbLastStart&&now-cbLastStart<=2.0){
+            diagnostic.cbGapSamples++;diagnostic.cbGapTotalUs+=LabDurationUs(now-cbLastStart);
+            if(pts&&cbLastPts&&pts>cbLastPts&&pts-cbLastPts<=2000000000ULL){
+                diagnostic.cbPtsSamples++;diagnostic.cbPtsTotalUs+=(pts-cbLastPts)/1000ULL;
+            }
+        }
+        if(cbLastEnd>0&&now>=cbLastEnd&&now-cbLastEnd<=2.0){
+            diagnostic.cbIdleSamples++;diagnostic.cbIdleTotalUs+=LabDurationUs(now-cbLastEnd);
+        }
+        cbLastStart=now;cbLastPts=pts;
+    }
+    cbActive++;
+    pthread_mutex_unlock(&diagnosticMutex);
+}
+void lab_diag_cb_end(double now,double elapsed,double lockWait,double push) {
+    pthread_mutex_lock(&diagnosticMutex);
+    if(cbActive){
+        cbActive--;
+        if(!cbActive)cbLastEnd=now;
+        if(elapsed>=0.0&&elapsed<=60.0){
+            diagnostic.cbSamples++;diagnostic.cbTotalUs+=LabDurationUs(elapsed);
+            diagnostic.cbLockTotalUs+=LabDurationUs(lockWait);
+            diagnostic.cbPushTotalUs+=LabDurationUs(push);
+        }
+    }
+    pthread_mutex_unlock(&diagnosticMutex);
+}
 /* Same texture-cache ABI validated by RX41 on the real iPad. */
 typedef CVReturn (*LabGLCacheCreate)(CFAllocatorRef,CFDictionaryRef,EAGLContext *,CFDictionaryRef,CFTypeRef *);
 typedef CVReturn (*LabGLTextureCreate)(CFAllocatorRef,CFTypeRef,CVImageBufferRef,CFDictionaryRef,GLenum,GLint,GLsizei,GLsizei,GLenum,GLenum,size_t,CFTypeRef *);
@@ -29,7 +68,8 @@ typedef void (*LabGLTextureCoords)(CFTypeRef,GLfloat *,GLfloat *,GLfloat *,GLflo
 typedef void (*LabGLCacheFlush)(CFTypeRef,CVOptionFlags);
 void lab_diag_reset(void) {
     pthread_mutex_lock(&diagnosticMutex);memset(&diagnostic,0,sizeof(diagnostic));
-    diagnostic.stage=LAB_IDLE;pthread_mutex_unlock(&diagnosticMutex);
+    diagnostic.stage=LAB_IDLE;cbLastStart=cbLastEnd=0;cbLastPts=0;cbActive=0;
+    pthread_mutex_unlock(&diagnosticMutex);
 }
 void lab_diag_snapshot(LabDiag *out) {
     pthread_mutex_lock(&diagnosticMutex);*out=diagnostic;pthread_mutex_unlock(&diagnosticMutex);
@@ -188,12 +228,15 @@ static GLuint LabShader(GLenum type,const char *source) {
     if(!context)context=[[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
     int status=-11009;
     CFTypeRef tex=NULL;
+    double textureSec=0,finishSec=0,presentSec=0,flushSec=0;
     if(context&&[EAGLContext setCurrentContext:context]){
         status=[self prepare];
         if(!status)status=[self prepareDrawable];
+        double stageStart=CACurrentMediaTime();
         if(!status)status=makeTexture(kCFAllocatorDefault,cache,pixel,NULL,GL_TEXTURE_2D,GL_RGBA,
             (GLsizei)CVPixelBufferGetWidth(pixel),(GLsizei)CVPixelBufferGetHeight(pixel),
             GL_BGRA,GL_UNSIGNED_BYTE,0,&tex);
+        textureSec=CACurrentMediaTime()-stageStart;
         if(!status&&!tex)status=-11010;
         if(!status){
             GLuint name=textureName(tex);
@@ -217,17 +260,32 @@ static GLuint LabShader(GLenum type,const char *source) {
                 glEnableVertexAttribArray(0);glEnableVertexAttribArray(1);
                 glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,pos);glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,0,uv);
                 glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+                stageStart=CACurrentMediaTime();
                 glFinish(); /* ensure IOSurface is no longer sampled before releasing pixel */
+                finishSec=CACurrentMediaTime()-stageStart;
                 GLenum error=glGetError();if(error)status=-(int)error;
                 glDisableVertexAttribArray(0);glDisableVertexAttribArray(1);glBindTexture(GL_TEXTURE_2D,0);
                 glBindRenderbuffer(GL_RENDERBUFFER,colorbuffer);
+                stageStart=CACurrentMediaTime();
                 if(!status&&![context presentRenderbuffer:GL_RENDERBUFFER])status=-11012;
+                presentSec=CACurrentMediaTime()-stageStart;
             }
         }
+        stageStart=CACurrentMediaTime();
         if(tex)CFRelease(tex);
         if(cache&&flushCache)flushCache(cache,0);
+        flushSec=CACurrentMediaTime()-stageStart;
     }
     [EAGLContext setCurrentContext:previous];[previous release];
+    if(!status){
+        pthread_mutex_lock(&diagnosticMutex);
+        diagnostic.gpuStageSamples++;
+        diagnostic.gpuTextureTotalUs+=LabDurationUs(textureSec);
+        diagnostic.gpuFinishTotalUs+=LabDurationUs(finishSec);
+        diagnostic.gpuPresentTotalUs+=LabDurationUs(presentSec);
+        diagnostic.gpuFlushTotalUs+=LabDurationUs(flushSec);
+        pthread_mutex_unlock(&diagnosticMutex);
+    }
     return status;
 }
 -(void)dealloc {

@@ -309,6 +309,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 }
 -(void)consume:(video_decode_struct *)data {
     if(!data||data->is_h265||data->data_len<=0)return;
+    double cbStart=CACurrentMediaTime(),lockWait=0,pushSec=0;
+    lab_diag_cb_begin(cbStart,data->ntp_time_local);
     lab_diag_event(LAB_RX,0);
     int result=-99;
     uint64_t start=get_local_time();
@@ -317,11 +319,15 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         double diff=((double)start-(double)data->ntp_time_local)/1000000.0;
         if(diff>-60000&&diff<60000){lag=(int)diff;valid=1;}
     }
+    double lockStart=CACurrentMediaTime();
     @synchronized(videoLock) {
+        lockWait=CACurrentMediaTime()-lockStart;
         if(video&&!stopping) {
             lab_live_set_pts(video,data->ntp_time_local);
             lab_live_set_input_lag(video,lag,valid);
+            double pushStart=CACurrentMediaTime();
             result=lab_live_push(video,data->data,(size_t)data->data_len);
+            pushSec=CACurrentMediaTime()-pushStart;
             LabVideoStats st={0};lab_live_stats(video,&st);
             @synchronized(statsLock){snapshot=st;}
         }
@@ -330,6 +336,8 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     int work=(end>=start&&end-start<60000000000ULL)?(int)((end-start)/1000000ULL):0;
     lab_diag_work(work,lag,valid);
     lab_diag_event(LAB_RETURN,result);
+    double cbEnd=CACurrentMediaTime();
+    lab_diag_cb_end(cbEnd,cbEnd-cbStart,lockWait,pushSec);
 }
 -(int)dimensions:(unsigned)w height:(unsigned)h codec:(video_codec_t)codec {
     lab_diag_event(LAB_DIM,0);
@@ -353,7 +361,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 48\nAguardando nova conexao.";
+                        status.text=@"AirView 49\nAguardando nova conexao.";
                     }
                 }
             });
@@ -395,7 +403,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView 48";
+    const char *name="AirView 49";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -474,12 +482,13 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         const char *stage="idle";
         switch(d.stage){case LAB_CONVERT:stage="convert";break;case LAB_SETUP:stage="setup";break;case LAB_DECODE:stage="decode";break;case LAB_WAIT:stage="wait";break;case LAB_COPY:stage="copy";break;case LAB_RESET:stage="reset";break;case LAB_FLUSH:stage="flush";break;default:break;}
         if(!awaitingFrame && st.width && st.height){
-            status.text=[NSString stringWithFormat:@"Conectado | %u x %u\nToque na imagem para tela cheia",st.width,st.height];
+            NSString *label=[NSString stringWithFormat:@"Conectado | %u x %u\nToque na imagem para tela cheia",st.width,st.height];
+            if(![status.text isEqualToString:label])status.text=label;
         }
         if(diagnosticLog){
             /* bounded log; no IP, PIN, media or keys. */
             long size=ftell(diagnosticLog);
-            if(size>=262144){
+            if(size>=1048576){
                 fclose(diagnosticLog);diagnosticLog=NULL;
                 const char *path="/var/mobile/Library/Logs/AirViewLab-diagnostic.txt";
                 const char *previous="/var/mobile/Library/Logs/AirViewLab-diagnostic.previous.txt";
@@ -487,7 +496,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 if(diagnosticLog)chmod(path,0600);
                 size=0;
             }
-            if(diagnosticLog && size>=0 && size<262144){
+            if(diagnosticLog && size>=0 && size<1048576){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
                 fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS);
@@ -514,6 +523,11 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 unsigned long freeKB=0,inactiveKB=0;
                 if(vmStatus==KERN_SUCCESS&&pageStatus==KERN_SUCCESS){freeKB=(unsigned long)((uint64_t)vm.free_count*pageSize/1024);inactiveKB=(unsigned long)((uint64_t)vm.inactive_count*pageSize/1024);}
                 fprintf(diagnosticLog," turboHD=%u sysFreeKB=%lu sysInactiveKB=%lu vmStatus=%d pageStatus=%d memWarnings=%u vtSubmitAvgUs=%u vtWaitAvgUs=%u",fullHDTrial&&turboHD?1:0,freeKB,inactiveKB,(int)vmStatus,(int)pageStatus,memoryWarnings,dc?(unsigned)((d.vtSubmitTotalUs-lastDiag.vtSubmitTotalUs)/dc):0,dc?(unsigned)((d.vtWaitTotalUs-lastDiag.vtWaitTotalUs)/dc):0);
+                /* RX49 totals are deltas over this log window; zero samples means unavailable.
+                   Callback ingress is after TCP read/decrypt, not a wire-arrival timestamp. */
+                unsigned cb=d.cbSamples-lastDiag.cbSamples,cg=d.cbGapSamples-lastDiag.cbGapSamples,ci=d.cbIdleSamples-lastDiag.cbIdleSamples,cp=d.cbPtsSamples-lastDiag.cbPtsSamples,gs=d.gpuStageSamples-lastDiag.gpuStageSamples;
+                fprintf(diagnosticLog," rxBuild=49 cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                    cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);

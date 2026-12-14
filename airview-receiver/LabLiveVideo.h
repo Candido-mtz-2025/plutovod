@@ -45,6 +45,11 @@ typedef struct {
     uint64_t decodeTotalUs,copyTotalUs,vtSubmitTotalUs,vtWaitTotalUs;
     unsigned gpuActive,gpuFrames,gpuRenderUs,gpuRenderSamples,gpuRenderFailures;
     uint64_t gpuRenderTotalUs;
+    /* RX49: monotonic callback and GPU stage totals, no media data. */
+    unsigned cbSamples,cbGapSamples,cbIdleSamples,cbPtsSamples,cbOverlap;
+    uint64_t cbTotalUs,cbLockTotalUs,cbPushTotalUs,cbGapTotalUs,cbIdleTotalUs,cbPtsTotalUs;
+    unsigned gpuStageSamples;
+    uint64_t gpuTextureTotalUs,gpuFinishTotalUs,gpuPresentTotalUs,gpuFlushTotalUs;
     int gpuRenderStatus;
     unsigned videoDelay,videoHoldMs,videoQueue,videoOverflow;
     unsigned gpuHoldQueue,gpuHoldPeak,gpuHoldOverflow,gpuHoldMs;
@@ -55,6 +60,8 @@ typedef struct {
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);
 void lab_diag_work(int elapsedMs,int lagMs,int valid);
+void lab_diag_cb_begin(double now,uint64_t pts);
+void lab_diag_cb_end(double now,double elapsed,double lockWait,double push);
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps);
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms);
 void lab_diag_snapshot(LabDiag *out);

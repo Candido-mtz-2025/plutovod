@@ -284,6 +284,11 @@ LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t vide
         if(fabs(d)<2000){feed=(int)d;feedValid=1;}
     }
     if(out){
+    /* 0 valid; 1 no active queue; 2 generation mismatch; 3 clock error
+       or discontinuity; 4 invalid sample; 5 missing/ambiguous map;
+       6 stale/missing video; 7 timestamp difference outside range. */
+    unsigned invalidReason=valid?0:(!queue||!started)?1:gen!=seen_generation?2:(status||discontinuity)?3:sample<0?4:!mapValid?5:(!videoPts||!videoTick||age>=0.2)?6:7;
+    fprintf(out," avInvalidReason=%u",invalidReason);
     fprintf(out," syncDelay=%u syncWaits=%u aqActualMaps=%u aqActualMissing=%u aqActualFallback=%u aqActualStatus=%d aqActualFlags=%u aqActualStart=%.0f aqNominalEnd=%.0f",delay_ms,delay_waits,timedMaps,timedMissing,timedFallback,(int)timedStatus,lastActualFlags,lastActualStart,(double)queued*GROUP_FRAMES);
     fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
         av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));

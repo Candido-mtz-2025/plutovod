@@ -846,7 +846,7 @@ struct LabLiveVideo {
     uint64_t lastCopyTick,lastCropTick;
     double copyBudget;
     int inputLag,inputLagValid;
-    unsigned catchup,lateFrames,earlyFrames;
+    unsigned catchup,catchupCap,lateFrames,earlyFrames;
     LabCropState cropState;
     unsigned cropWidth,cropHeight;
     unsigned presentationFPS;
@@ -925,8 +925,8 @@ static void ResetSession(LabLiveVideo *v) {
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
     v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
-    v->catchup=v->lateFrames=v->earlyFrames=0;
-    pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=0;pthread_mutex_unlock(&diagnosticMutex);
+    v->catchup=v->catchupCap=v->lateFrames=v->earlyFrames=0;
+    pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=diagnostic.catchupCap=0;pthread_mutex_unlock(&diagnosticMutex);
     memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
 }
 LabLiveVideo *lab_live_create(void) {
@@ -1080,20 +1080,33 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
             if(limit>18&&v->presentationFPS!=20)limit=18;
             if(v->configWidth*v->configHeight>500000&&limit>15&&v->presentationFPS!=18&&v->presentationFPS!=20)limit=15;
         }
+        /* RX58: bounded soft recovery for advanced direct GPU at 30 fps.
+           Moderate delay gets 20 fps; severe or persistent delay latches
+           the original 8 fps protection until six healthy frames. */
+        BOOL softRecovery=v->fullHDTrial&&v->intermediateMode&&directGPU&&limit==30;
+        unsigned oldCap=v->catchupCap;
         if(v->inputLagValid&&v->inputLag>200){
             v->earlyFrames=0;
-            if(v->lateFrames<3)v->lateFrames++;
+            if(v->lateFrames<30)v->lateFrames++;
             if(v->lateFrames>=3&&!v->catchup){
-                v->catchup=1;v->copyBudget=0;
+                v->catchup=1;
+                v->catchupCap=softRecovery&&v->inputLag<350?20:8;
                 pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupEntries++;pthread_mutex_unlock(&diagnosticMutex);
             }
         }else if(!v->inputLagValid||v->inputLag<80){
             v->lateFrames=0;
             if(v->earlyFrames<6)v->earlyFrames++;
-            if(v->earlyFrames>=6&&v->catchup){v->catchup=0;v->copyBudget=0;}
+            if(v->earlyFrames>=6&&v->catchup){v->catchup=0;v->catchupCap=0;}
         }else {v->lateFrames=v->earlyFrames=0;}
-        if(v->catchup&&limit>8)limit=8;
-        pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.copyFPS=limit;diagnostic.selectedFPS=v->presentationFPS;pthread_mutex_unlock(&diagnosticMutex);
+        if(v->catchup&&v->catchupCap!=8&&(!softRecovery||(v->inputLagValid&&v->inputLag>=350)||v->lateFrames>=30))v->catchupCap=8;
+        if(oldCap!=v->catchupCap){
+            v->copyBudget=0;v->lastCopyTick=0;
+            if(oldCap==20&&v->catchupCap==8){
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.catchupEscalations++;pthread_mutex_unlock(&diagnosticMutex);
+            }
+        }
+        if(v->catchup&&limit>v->catchupCap)limit=v->catchupCap;
+        pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.catchupCap=v->catchupCap;diagnostic.copyFPS=limit;diagnostic.selectedFPS=v->presentationFPS;pthread_mutex_unlock(&diagnosticMutex);
         /* RX57: restore RX55 wall-clock credit. RX56 source credit reduced
            budget skips but increased pending replacements in device tests.
            Keep all reference decoding, catch-up and CPU safety ceilings. */

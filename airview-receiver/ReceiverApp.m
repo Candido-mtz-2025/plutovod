@@ -367,7 +367,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 57\nAguardando nova conexao.";
+                        status.text=@"AirView 58\nAguardando nova conexao.";
                     }
                 }
             });
@@ -409,7 +409,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(!mkdtemp(keydir)){keydir[0]=0;[self stop];status.text=@"Falha ao criar pasta de chaves";return;}
     char keyfile[1200];snprintf(keyfile,sizeof(keyfile),"%s/key",keydir);
     int err=0;
-    const char *name="AirView 57";
+    const char *name="AirView 58";
     dns=dnssd_init(name,(int)strlen(name),hw,6,3,&err);
     if(!dns||err){[self stop];status.text=@"Bonjour indisponivel";return;}
     /* Announce only the tested transport features; no HLS, HEVC or protected video. */
@@ -510,7 +510,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             if(diagnosticLog && size>=0 && size<1048576){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
-                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS);
+                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u catchupCap=%u catchupEscalations=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS,d.catchupCap,d.catchupEscalations);
                 unsigned dc=d.decodeSamples-lastDiag.decodeSamples,cc=d.copySamples-lastDiag.copySamples;
                 fprintf(diagnosticLog," decodeUs=%u copyUs=%u decodeAvgUs=%u copyAvgUs=%u copyBytes=%u sourceBytes=%u",d.decodeUs,d.copyUs,dc?(unsigned)((d.decodeTotalUs-lastDiag.decodeTotalUs)/dc):0,cc?(unsigned)((d.copyTotalUs-lastDiag.copyTotalUs)/cc):0,d.copyBytes,d.sourceBytes);
                 unsigned gc=d.gpuRenderSamples-lastDiag.gpuRenderSamples;
@@ -540,7 +540,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 LabHDProfile logProfile=lab_hd_profile(hdFPS);
                 unsigned logW=selectedProfile==0?854u:selectedProfile==1?1280u:logProfile.width;
                 unsigned logH=selectedProfile==0?480u:selectedProfile==1?720u:logProfile.height;
-                fprintf(diagnosticLog," rxBuild=57 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                fprintf(diagnosticLog," rxBuild=58 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
                     fullHDTrial?logProfile.fps:0u,fullHDTrial?logProfile.fps:30u,fullHDTrial&&lab_hd_is_mid(logProfile.id)?logProfile.id:0u,logW,logH,d.pixelFormat,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 fprintf(diagnosticLog," profileID=%u paceBypass=%u",selectedProfile==2?logProfile.id:(unsigned)selectedProfile,d.paceBypass-lastDiag.paceBypass);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
@@ -549,17 +549,21 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             }
         }
         if(!loggedSync)reading=lab_audio_sync_log(NULL,d.presentPts,d.presentTick);
-        /* Twelve consecutive time samples; missing evidence is not a vote.
-           Reset on any generation/stream change. One recovery per start. */
+        /* RX58: allow opt-in audio-only repair on advanced 30fps profiles
+           with stronger evidence. Invalid clocks, stream changes and video
+           recovery reset the window. Never restart video for audio skew. */
         BOOL same=reading.generation==syncGeneration&&d.resets==lastDiag.resets&&d.audioFlushes==lastDiag.audioFlushes;
-        if(!same){syncWindow=syncSamples=syncBadStreak=0;}
-        BOOL stable=same&&reading.valid&&reading.feedValid&&shown/dt>=20&&d.gpuActive&&!d.catchup&&d.audioPackets>lastDiag.audioPackets&&(d.presentStutters-lastDiag.presentStutters)<=1;
-        BOOL bad=stable&&reading.av<=-150&&reading.feed-reading.av>=300;
-        syncWindow=((syncWindow<<1)|(bad?1u:0u))&0xfffu;
-        if(syncSamples<12)syncSamples++;
-        syncBadStreak=0;for(unsigned bit=0;bit<12;bit++)syncBadStreak+=(syncWindow>>bit)&1u;
+        BOOL advancedSync=fullHDTrial&&lab_hd_is_mid(hdFPS);
+        BOOL stable=same&&reading.valid&&reading.feedValid&&shown/dt>=(advancedSync?24:20)&&d.gpuActive&&!d.catchup&&d.audioPackets>lastDiag.audioPackets&&(d.presentStutters-lastDiag.presentStutters)<=1;
+        BOOL bad=stable&&reading.av<=(advancedSync?-250:-150)&&reading.feed-reading.av>=(advancedSync?350:300);
+        if(!stable){syncWindow=syncSamples=syncBadStreak=0;}
+        else{
+            syncWindow=((syncWindow<<1)|(bad?1u:0u))&0xfffu;
+            if(syncSamples<12)syncSamples++;
+            syncBadStreak=0;for(unsigned bit=0;bit<12;bit++)syncBadStreak+=(syncWindow>>bit)&1u;
+        }
         syncGeneration=reading.generation;
-        if(autoSync&&!fullHDTrial&&!syncRepairs&&syncSamples>=12&&bad&&syncBadStreak>=8&&now-lastSyncReset>=30){syncRepairs++;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=now;lab_audio_flush();}
+        if(autoSync&&(!fullHDTrial||advancedSync)&&!syncRepairs&&syncSamples>=12&&bad&&syncBadStreak>=8&&now-lastSyncReset>=30){syncRepairs++;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=now;lab_audio_flush();}
         if(hdFailed){[self restoreSafeProfile];[self stop];status.text=@"Full HD interrompido\nPerfil estavel selecionado.";return;}
         lastDiag=d;
         lastFrames=st.decoded;lastPresented=st.presented;lastStats=now;

@@ -9,30 +9,29 @@ static inline int lab_live_size_allowed(size_t w,size_t h) {
     if(w<=1280&&h<=1280&&(uint64_t)w*h<=1280u*720u)return 1;
     return (w>1280&&h<=720)||(h>1280&&w<=720);
 }
-/* RX55: single definition for requested dimensions and decoder limits.
+/* RX56: single definition for requested dimensions and decoder limits.
  * Intermediate IDs are persistent preference IDs, not FPS. */
 typedef struct { unsigned id,width,height,fps,maxWidth,maxHeight; } LabHDProfile;
 static inline LabHDProfile lab_hd_profile(unsigned id) {
     switch(id) {
-        case 32: return (LabHDProfile){32,1440,810,30,1456,832};
         case 33: return (LabHDProfile){33,1664,936,30,1680,960};
-        case 34: return (LabHDProfile){34,1728,972,30,1744,992};
         case 35: return (LabHDProfile){35,1792,1008,30,1808,1024};
         case 20: return (LabHDProfile){20,1920,1080,20,0,0};
-        case 24: return (LabHDProfile){24,1920,1080,24,0,0};
+        case 36: return (LabHDProfile){36,1856,1044,30,1872,1056};
         default: return (LabHDProfile){31,1600,900,30,1616,912};
     }
 }
-static inline int lab_hd_is_mid(unsigned id) { return id>=31&&id<=35; }
+static inline int lab_hd_is_mid(unsigned id) { return id==31||id==33||id==35||id==36; }
 static inline unsigned lab_hd_normalize(unsigned id) {
-    if(id==15||id==18||id==21||id==30)return 20;
+    if(id==15||id==18||id==21||id==24||id==30)return 20;
+    if(id==34)return 33; /* migrate removed 1728 to balanced */
+    if(id==32)return 31; /* migrate unvalidated 1440 */
     return lab_hd_profile(id).id;
 }
 static inline unsigned lab_hd_next(unsigned id) {
     switch(id) {
-        case 32:return 31; case 31:return 33; case 33:return 34;
-        case 34:return 35; case 35:return 20; case 20:return 24;
-        default:return 32;
+        case 31:return 33; case 33:return 35; case 35:return 36;
+        case 36:return 20; default:return 31;
     }
 }
 typedef struct LabLiveVideo LabLiveVideo;
@@ -83,6 +82,7 @@ typedef struct {
     unsigned fullHDTrial,fullHDBlocked,pendingReplace;
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
     unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
+    unsigned ptsPaceFrames;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

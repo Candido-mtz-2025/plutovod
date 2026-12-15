@@ -839,7 +839,7 @@ struct LabLiveVideo {
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
     uint64_t sessionFrames,inputPts;
-    uint64_t lastCopyTick,lastCropTick;
+    uint64_t lastCopyTick,lastCropTick,lastCopyPts;
     double copyBudget;
     int inputLag,inputLagValid;
     unsigned catchup,lateFrames,earlyFrames;
@@ -920,7 +920,7 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
+    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=v->lastCopyPts=0;v->copyBudget=0;
     v->catchup=v->lateFrames=v->earlyFrames=0;
     pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=0;pthread_mutex_unlock(&diagnosticMutex);
     memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
@@ -969,8 +969,8 @@ void lab_live_set_input_lag(LabLiveVideo *v,int lagMs,int valid) { if(v){v->inpu
 void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface setDelayMs:ms]; }
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
-        if(v->fullHDTrial)fps=(fps==18||fps==20||fps==24||(fps==30&&v->intermediateMode))?fps:15;
-        if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
+        if(v->fullHDTrial)fps=(fps==30&&v->intermediateMode)?30:20;
+        if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=v->lastCopyPts=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }
 }
@@ -1090,18 +1090,26 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         }else {v->lateFrames=v->earlyFrames=0;}
         if(v->catchup&&limit>8)limit=8;
         pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.copyFPS=limit;diagnostic.selectedFPS=v->presentationFPS;pthread_mutex_unlock(&diagnosticMutex);
-        /* Accumulate time across skipped pictures. Allow modest arrival jitter,
-           but cap credit at one frame and never catch up with a burst. */
+        /* RX56: source timestamps are nanoseconds. For healthy direct-GPU
+           30fps only, recognize a near-nominal source interval despite mild
+           callback jitter. Do not grant credit on bursts, late input, CPU
+           fallback, missing/reversed timestamps or catch-up. Queue stays at one. */
         if(v->timebase.denom&&limit){
             double period=1000000000.0/limit;
             if(!v->lastCopyTick||now<v->lastCopyTick)v->copyBudget=period;
             else {
                 double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
+                double sourceDelta=(v->lastCopyPts&&v->inputPts>v->lastCopyPts)?(double)(v->inputPts-v->lastCopyPts):0.0;
+                BOOL sourcePaced=v->fullHDTrial&&directGPU&&limit==30&&!v->catchup&&v->inputLagValid&&v->inputLag>=-200&&v->inputLag<80&&sourceDelta>=period*0.90&&sourceDelta<=period*1.10&&elapsed>=period*0.75&&elapsed<=period*1.25;
+                if(sourcePaced){
+                    if(elapsed<period)elapsed=period;
+                    pthread_mutex_lock(&diagnosticMutex);diagnostic.ptsPaceFrames++;pthread_mutex_unlock(&diagnosticMutex);
+                }
                 v->copyBudget+=elapsed;
                 double cap=period*((v->fullHDTrial&&directGPU&&!v->catchup)?2.0:1.25);
                 if(v->copyBudget>cap)v->copyBudget=cap;
             }
-            v->lastCopyTick=now;
+            v->lastCopyTick=now;v->lastCopyPts=v->inputPts;
             double threshold=period*((v->fullHDTrial&&directGPU&&!v->catchup)?0.5:0.75);
             if(v->copyBudget<threshold){
                 CVPixelBufferRelease(v->pixel);v->pixel=NULL;

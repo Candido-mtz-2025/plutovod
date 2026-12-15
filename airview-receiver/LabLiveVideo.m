@@ -592,9 +592,10 @@ static void LabReleaseHeld(LabHeldImage f) {
     @synchronized(self) {
         if(closed)return;
         token=epoch;
-        /* Optional 30 fps cadence: on a 60 Hz display avoid back-to-back
-           refresh submissions. Never wait for a stale picture, never grow
-           the queue, and never apply to CPU, catch-up or timer fallback. */
+        /* RX57: advanced GPU 30fps already has producer-side credit.
+           Present the latest pending picture at the next display tick instead
+           of adding a second fixed 24ms gate. Retain the proven gate for
+           ordinary profiles and delayed presentation; no extra buffers. */
         uint64_t now=mach_absolute_time();
         BOOL readyGPU=pendingPixel!=NULL;
         if(delayMs&&heldCount&&holdTimebase.denom){
@@ -607,10 +608,13 @@ static void LabReleaseHeld(LabHeldImage f) {
         }
         pthread_mutex_lock(&diagnosticMutex);
         BOOL catchup=diagnostic.catchup!=0;
-        BOOL pace=paceEnabled&&selectedFPS==30&&readyGPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
-        diagnostic.paceActive=paceEnabled&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
-        BOOL defer=pace&&lastGPUVsync>0&&vsync>=lastGPUVsync&&vsync-lastGPUVsync<0.024;
+        BOOL advancedImmediate=fullHDTrial&&selectedFPS==30&&!delayMs&&!gpuDisabled&&!gpuManualCPU&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
+        BOOL pace=paceEnabled&&!advancedImmediate&&selectedFPS==30&&readyGPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
+        diagnostic.paceActive=paceEnabled&&!advancedImmediate&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
+        BOOL wouldDefer=lastGPUVsync>0&&vsync>=lastGPUVsync&&vsync-lastGPUVsync<0.024;
+        BOOL defer=pace&&wouldDefer;
         if(defer)diagnostic.paceDefers++;
+        if(advancedImmediate&&readyGPU&&wouldDefer)diagnostic.paceBypass++;
         pthread_mutex_unlock(&diagnosticMutex);
         if(defer)return;
         if(delayMs&&holdTimebase.denom){
@@ -839,7 +843,7 @@ struct LabLiveVideo {
     unsigned decoded,errors,pixelWidth,pixelHeight;
     int waitingIDR;
     uint64_t sessionFrames,inputPts;
-    uint64_t lastCopyTick,lastCropTick,lastCopyPts;
+    uint64_t lastCopyTick,lastCropTick;
     double copyBudget;
     int inputLag,inputLagValid;
     unsigned catchup,lateFrames,earlyFrames;
@@ -920,7 +924,7 @@ static void ResetSession(LabLiveVideo *v) {
     }
     if(v->fmt) { CFRelease(v->fmt); v->fmt=NULL; }
     if(v->pixel) { CVPixelBufferRelease(v->pixel); v->pixel=NULL; }
-    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=v->lastCopyPts=0;v->copyBudget=0;
+    v->waitingIDR=1;v->sessionFrames=0;v->lastCopyTick=v->lastCropTick=0;v->copyBudget=0;
     v->catchup=v->lateFrames=v->earlyFrames=0;
     pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=0;pthread_mutex_unlock(&diagnosticMutex);
     memset(&v->cropState,0,sizeof(v->cropState));v->cropWidth=v->cropHeight=0;
@@ -970,7 +974,7 @@ void lab_live_set_video_delay(LabLiveVideo *v,unsigned ms) { if(v)[v->surface se
 void lab_live_set_presentation_limit(LabLiveVideo *v,unsigned fps) {
     if(v&&fps>=10&&fps<=30){
         if(v->fullHDTrial)fps=(fps==30&&v->intermediateMode)?30:20;
-        if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=v->lastCopyPts=0;}
+        if(v->presentationFPS!=fps){v->copyBudget=0;v->lastCopyTick=0;}
         v->presentationFPS=fps;[v->surface setLocalFPS:fps];
     }
 }
@@ -1090,26 +1094,19 @@ int lab_live_push(LabLiveVideo *v,const uint8_t *annexb,size_t length) {
         }else {v->lateFrames=v->earlyFrames=0;}
         if(v->catchup&&limit>8)limit=8;
         pthread_mutex_lock(&diagnosticMutex);diagnostic.catchup=v->catchup;diagnostic.copyFPS=limit;diagnostic.selectedFPS=v->presentationFPS;pthread_mutex_unlock(&diagnosticMutex);
-        /* RX56: source timestamps are nanoseconds. For healthy direct-GPU
-           30fps only, recognize a near-nominal source interval despite mild
-           callback jitter. Do not grant credit on bursts, late input, CPU
-           fallback, missing/reversed timestamps or catch-up. Queue stays at one. */
+        /* RX57: restore RX55 wall-clock credit. RX56 source credit reduced
+           budget skips but increased pending replacements in device tests.
+           Keep all reference decoding, catch-up and CPU safety ceilings. */
         if(v->timebase.denom&&limit){
             double period=1000000000.0/limit;
             if(!v->lastCopyTick||now<v->lastCopyTick)v->copyBudget=period;
             else {
                 double elapsed=(double)(now-v->lastCopyTick)*v->timebase.numer/v->timebase.denom;
-                double sourceDelta=(v->lastCopyPts&&v->inputPts>v->lastCopyPts)?(double)(v->inputPts-v->lastCopyPts):0.0;
-                BOOL sourcePaced=v->fullHDTrial&&directGPU&&limit==30&&!v->catchup&&v->inputLagValid&&v->inputLag>=-200&&v->inputLag<80&&sourceDelta>=period*0.90&&sourceDelta<=period*1.10&&elapsed>=period*0.75&&elapsed<=period*1.25;
-                if(sourcePaced){
-                    if(elapsed<period)elapsed=period;
-                    pthread_mutex_lock(&diagnosticMutex);diagnostic.ptsPaceFrames++;pthread_mutex_unlock(&diagnosticMutex);
-                }
                 v->copyBudget+=elapsed;
                 double cap=period*((v->fullHDTrial&&directGPU&&!v->catchup)?2.0:1.25);
                 if(v->copyBudget>cap)v->copyBudget=cap;
             }
-            v->lastCopyTick=now;v->lastCopyPts=v->inputPts;
+            v->lastCopyTick=now;
             double threshold=period*((v->fullHDTrial&&directGPU&&!v->catchup)?0.5:0.75);
             if(v->copyBudget<threshold){
                 CVPixelBufferRelease(v->pixel);v->pixel=NULL;

@@ -9,7 +9,7 @@ static inline int lab_live_size_allowed(size_t w,size_t h) {
     if(w<=1280&&h<=1280&&(uint64_t)w*h<=1280u*720u)return 1;
     return (w>1280&&h<=720)||(h>1280&&w<=720);
 }
-/* RX56: single definition for requested dimensions and decoder limits.
+/* RX57: single definition for requested dimensions and decoder limits.
  * Intermediate IDs are persistent preference IDs, not FPS. */
 typedef struct { unsigned id,width,height,fps,maxWidth,maxHeight; } LabHDProfile;
 static inline LabHDProfile lab_hd_profile(unsigned id) {
@@ -82,7 +82,7 @@ typedef struct {
     unsigned fullHDTrial,fullHDBlocked,pendingReplace;
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
     unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
-    unsigned ptsPaceFrames;
+    unsigned paceBypass;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

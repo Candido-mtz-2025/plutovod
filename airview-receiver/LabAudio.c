@@ -32,6 +32,12 @@ static unsigned delay_ms,delay_waits;
 static unsigned recovery_attempts,recoveries,stalls,watch_done,watch_rx;
 static uint64_t watch_tick,retry_tick,last_packet_tick,query_tick;
 static unsigned gaps,stopped_checks,hardware_running;
+/* RX59: audio-only recovery when the playback clock runs beyond the
+   last actually enqueued sample range, despite incoming packets. */
+static unsigned clockBadStreak,clockWatchRx,clockWatchDone,clockRepairPending;
+static unsigned clockRepairs,clockWindowRepairs;
+static uint64_t clockLastRepair,clockWindowTick;
+static int clockAheadMs;
 static OSStatus running_status,volume_status;
 static mach_timebase_info_data_t audio_timebase;
 static double elapsed_seconds(uint64_t now,uint64_t then) {
@@ -58,6 +64,8 @@ static void dispose_queue(void) {
     timeline=NULL;timeline_status=0;lastEnqueuedPts=0;
     started=0;queued=0;memset(clockMap,0,sizeof(clockMap));
     lastActualStart=-1;lastActualFlags=0;
+    clockBadStreak=clockWatchRx=clockWatchDone=clockRepairPending=0;
+    clockAheadMs=0;
 }
 void lab_audio_begin(void) {
     dispose_queue();
@@ -70,6 +78,7 @@ void lab_audio_begin(void) {
     recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
     watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
     gaps=stopped_checks=hardware_running=0;running_status=volume_status=0;
+    clockRepairs=clockWindowRepairs=0;clockLastRepair=clockWindowTick=0;
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
 void lab_audio_set_delay_ms(unsigned ms) { if(!queue)delay_ms=(ms==40||ms==80)?ms:0; }
@@ -159,6 +168,29 @@ void lab_audio_pump(void) {
         create_status=cookie_status=enqueue_status=start_status=0;
     }
     if(ct!=8)return;
+    /* Only the main-thread pump owns queue disposal. Do not flush the
+       packet ring, reconnect AirPlay, or touch the video session. */
+    if(clockRepairPending){
+        clockRepairPending=0;
+        unsigned busy=0,currentGeneration;
+        pthread_mutex_lock(&lock);
+        for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
+        currentGeneration=generation;
+        pthread_mutex_unlock(&lock);
+        if(queue&&started&&!failed&&!busy&&g==currentGeneration&&g==seen_generation){
+            if(!clockWindowTick||elapsed_seconds(now,clockWindowTick)>=60.0){
+                clockWindowTick=now;clockWindowRepairs=0;
+            }
+            if(clockWindowRepairs<2&&(!clockLastRepair||elapsed_seconds(now,clockLastRepair)>=20.0)){
+                clockRepairs++;clockWindowRepairs++;clockLastRepair=now;
+                dispose_queue();
+                watch_tick=now;watch_done=done;watch_rx=rx;
+                query_tick=0;stopped_checks=hardware_running=0;
+                /* Existing prefill/start path below rebuilds the clock;
+                   no one-second failure backoff for a healthy API. */
+            }
+        }
+    }
     if(queue&&started&&(!query_tick||elapsed_seconds(now,query_tick)>=1.0)){
         UInt32 running=0,size=sizeof(running);
         running_status=AudioQueueGetProperty(queue,kAudioQueueProperty_IsRunning,&running,&size);
@@ -244,10 +276,10 @@ void lab_audio_pump(void) {
     }
 }
 LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick) {
-    unsigned busy=0,i,gen,depth;
+    unsigned busy=0,i,gen,depth,rx,done;
     pthread_mutex_lock(&lock);
     for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
-    gen=generation;depth=count;
+    gen=generation;depth=count;rx=received;done=returned;
     pthread_mutex_unlock(&lock);
     AudioTimeStamp stamp;memset(&stamp,0,sizeof(stamp));Boolean discontinuity=0;
     OSStatus status=-1;int valid=0,av=0,feed=0,feedValid=0;double sample=-1;
@@ -283,12 +315,27 @@ LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t vide
         double d=((double)lastEnqueuedPts-(double)videoPts)/1e6;
         if(fabs(d)<2000){feed=(int)d;feedValid=1;}
     }
+    /* A missing PTS map alone is not a failure. Require a valid sample
+       clock, a real enqueue position, an empty buffer queue, incoming
+       audio and progressing callbacks. Three consecutive samples avoid
+       restarting on ordinary starvation or an isolated timestamp spike.
+       This is independent of the optional A/V skew repair. */
+    clockAheadMs=0;
+    if(queue&&started&&gen==seen_generation&&!status&&!discontinuity&&sample>=0&&lastActualStart>=0){
+        double ahead=(sample-lastActualStart-GROUP_FRAMES)*1000.0/44100.0;
+        if(ahead>0&&ahead<60000.0)clockAheadMs=(int)ahead;
+    }
+    unsigned clockBad=clockAheadMs>=80&&!busy&&clockWatchRx&&rx-clockWatchRx>=GROUP*4&&done!=clockWatchDone;
+    if(clockBad){if(clockBadStreak<3)clockBadStreak++;}
+    else clockBadStreak=0;
+    clockWatchRx=rx;clockWatchDone=done;
+    if(clockBadStreak>=3)clockRepairPending=1;
     if(out){
     /* 0 valid; 1 no active queue; 2 generation mismatch; 3 clock error
        or discontinuity; 4 invalid sample; 5 missing/ambiguous map;
        6 stale/missing video; 7 timestamp difference outside range. */
     unsigned invalidReason=valid?0:(!queue||!started)?1:gen!=seen_generation?2:(status||discontinuity)?3:sample<0?4:!mapValid?5:(!videoPts||!videoTick||age>=0.2)?6:7;
-    fprintf(out," avInvalidReason=%u",invalidReason);
+    fprintf(out," avInvalidReason=%u aqClockAheadMs=%d aqClockBad=%u aqClockRepairs=%u",invalidReason,clockAheadMs,clockBadStreak,clockRepairs);
     fprintf(out," syncDelay=%u syncWaits=%u aqActualMaps=%u aqActualMissing=%u aqActualFallback=%u aqActualStatus=%d aqActualFlags=%u aqActualStart=%.0f aqNominalEnd=%.0f",delay_ms,delay_waits,timedMaps,timedMissing,timedFallback,(int)timedStatus,lastActualFlags,lastActualStart,(double)queued*GROUP_FRAMES);
     fprintf(out," avMs=%d avValid=%d avVideoAgeMs=%d aqBusy=%u aqClockStatus=%d aqClockDiscont=%u aqSample=%.0f aqFlags=%u aqTimeline=%d aqMapValid=%u aqClockGroup=%llu avFeedMs=%d avFeedValid=%d aqAppMs=%u",
         av,valid,videoTick?(int)(age<1000?age*1000:1000000):-1,busy,(int)status,(unsigned)discontinuity,sample,(unsigned)stamp.mFlags,(int)timeline_status,mapValid,(unsigned long long)clockGroup,feed,feedValid,(unsigned)((depth+busy*GROUP)*480.0*1000/44100.0));

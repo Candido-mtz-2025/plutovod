@@ -31,10 +31,12 @@ static unsigned seen_generation,queued,started,failed,created;
 static unsigned delay_ms,delay_waits;
 static unsigned recovery_attempts,recoveries,stalls,watch_done,watch_rx;
 static uint64_t watch_tick,retry_tick,last_packet_tick,query_tick;
-static unsigned gaps,stopped_checks,hardware_running;
+static unsigned gaps,stopped_checks,hardware_running,transportSkips,idleResets;
 /* RX59: audio-only recovery when the playback clock runs beyond the
    last actually enqueued sample range, despite incoming packets. */
-static unsigned clockBadStreak,clockWatchRx,clockWatchDone,clockRepairPending;
+static unsigned clockBadStreak,clockBadWindow,clockWatchRx,clockWatchDone,clockRepairPending;
+static float appliedVolume;
+static unsigned appliedVolumeValid;
 static unsigned clockRepairs,clockWindowRepairs;
 static uint64_t clockLastRepair,clockWindowTick;
 static int clockAheadMs;
@@ -64,20 +66,21 @@ static void dispose_queue(void) {
     timeline=NULL;timeline_status=0;lastEnqueuedPts=0;
     started=0;queued=0;memset(clockMap,0,sizeof(clockMap));
     lastActualStart=-1;lastActualFlags=0;
-    clockBadStreak=clockWatchRx=clockWatchDone=clockRepairPending=0;
+    clockBadStreak=clockBadWindow=clockWatchRx=clockWatchDone=clockRepairPending=0;
+    appliedVolumeValid=0;
     clockAheadMs=0;
 }
 void lab_audio_begin(void) {
     dispose_queue();
     pthread_mutex_lock(&lock);
-    active=1;head=count=received=dropped=returned=0;
+    active=1;head=count=received=dropped=returned=transportSkips=0;
     format_ct=format_spf=0;volume_db=-18.0f;generation++;
     pthread_mutex_unlock(&lock);
     seen_generation=0;failed=created=0;delay_ms=delay_waits=0;
     timedMaps=timedMissing=timedFallback=timedDisabled=0;timedStatus=0;
     recovery_attempts=recoveries=stalls=watch_done=watch_rx=0;
     watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
-    gaps=stopped_checks=hardware_running=0;running_status=volume_status=0;
+    gaps=stopped_checks=hardware_running=idleResets=0;running_status=volume_status=0;
     clockRepairs=clockWindowRepairs=0;clockLastRepair=clockWindowTick=0;
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
@@ -114,6 +117,9 @@ void lab_audio_receive_timed(unsigned ct,const void *bytes,size_t len,uint64_t p
     Packet *p=&ring[(head+count)%RING_COUNT];
     p->size=(unsigned)len;p->pts=pts;p->arrival=now;memcpy(p->bytes,bytes,len);count++;
     pthread_mutex_unlock(&lock);
+}
+void lab_audio_transport_skip(void) {
+    pthread_mutex_lock(&lock);if(active)transportSkips++;pthread_mutex_unlock(&lock);
 }
 void lab_audio_volume(float db) {
     if(!isfinite(db))return;
@@ -168,6 +174,27 @@ void lab_audio_pump(void) {
         create_status=cookie_status=enqueue_status=start_status=0;
     }
     if(ct!=8)return;
+    /* RX60: a silent or paused sender is not a failed decoder. Close a
+       drained queue after 350ms without valid packets; wait for fresh
+       prefill instead of letting its clock run indefinitely. */
+    if(queue&&started){
+        unsigned idle=0;
+        pthread_mutex_lock(&lock);
+        if(g==generation&&last_packet_tick&&elapsed_seconds(now,last_packet_tick)>=0.35){
+            unsigned busy=0;
+            for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
+            if(!busy&&count<GROUP){
+                dropped+=count;head=count=0;last_packet_tick=0;idle=1;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+        if(idle){
+            idleResets++;dispose_queue();failed=0;retry_tick=0;
+            query_tick=0;stopped_checks=hardware_running=0;
+            watch_tick=now;watch_rx=rx;watch_done=done;
+            return;
+        }
+    }
     /* Only the main-thread pump owns queue disposal. Do not flush the
        packet ring, reconnect AirPlay, or touch the video session. */
     if(clockRepairPending){
@@ -219,11 +246,15 @@ void lab_audio_pump(void) {
         watch_tick=now;watch_done=done;watch_rx=rx;
     }
     if(!queue){
-        if(n<GROUP)return;
+        /* Prefill three complete groups before opening the hardware queue. */
+        if(n<GROUP*3)return;
         if(!open_queue(spf)){failed=1;retry_tick=now;return;}
     }
     q=queue;
-    volume_status=AudioQueueSetParameter(q,kAudioQueueParam_Volume,db<=-144?0.0f:powf(10.0f,db/20.0f));
+    if(!appliedVolumeValid||db!=appliedVolume){
+        volume_status=AudioQueueSetParameter(q,kAudioQueueParam_Volume,db<=-144?0.0f:powf(10.0f,db/20.0f));
+        if(!volume_status){appliedVolume=db;appliedVolumeValid=1;}
+    }
     for(i=0;i<SLOTS;i++){
         AudioStreamPacketDescription desc[GROUP]; unsigned off=0;
         uint64_t firstPts=0;unsigned mapValid=1;
@@ -317,19 +348,24 @@ LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t vide
     }
     /* A missing PTS map alone is not a failure. Require a valid sample
        clock, a real enqueue position, an empty buffer queue, incoming
-       audio and progressing callbacks. Three consecutive samples avoid
-       restarting on ordinary starvation or an isolated timestamp spike.
+       audio and progressing callbacks. A bounded rolling window avoids
+       restarting on an isolated timestamp spike.
        This is independent of the optional A/V skew repair. */
     clockAheadMs=0;
     if(queue&&started&&gen==seen_generation&&!status&&!discontinuity&&sample>=0&&lastActualStart>=0){
         double ahead=(sample-lastActualStart-GROUP_FRAMES)*1000.0/44100.0;
         if(ahead>0&&ahead<60000.0)clockAheadMs=(int)ahead;
     }
-    unsigned clockBad=clockAheadMs>=80&&!busy&&clockWatchRx&&rx-clockWatchRx>=GROUP*4&&done!=clockWatchDone;
-    if(clockBad){if(clockBadStreak<3)clockBadStreak++;}
-    else clockBadStreak=0;
+    /* RX60: persistent underrun can alternate above/below a hard cutoff.
+       Four of six valid traffic samples outside the enqueued range,
+       with a current bad sample, are needed. Reset history on silence. */
+    unsigned flowing=queue&&started&&gen==seen_generation&&!status&&!discontinuity&&sample>=0&&lastActualStart>=0&&clockWatchRx&&rx-clockWatchRx>=GROUP*4&&done!=clockWatchDone;
+    unsigned clockBad=flowing&&!busy&&clockAheadMs>=40;
+    if(flowing)clockBadWindow=((clockBadWindow<<1)|(clockBad?1u:0u))&0x3fu;
+    else clockBadWindow=0;
+    clockBadStreak=0;for(unsigned bit=0;bit<6;bit++)clockBadStreak+=(clockBadWindow>>bit)&1u;
     clockWatchRx=rx;clockWatchDone=done;
-    if(clockBadStreak>=3)clockRepairPending=1;
+    if(clockBad&&clockBadStreak>=4)clockRepairPending=1;
     if(out){
     /* 0 valid; 1 no active queue; 2 generation mismatch; 3 clock error
        or discontinuity; 4 invalid sample; 5 missing/ambiguous map;
@@ -343,10 +379,11 @@ LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t vide
     return (LabAudioSyncReading){av,valid,feed,feedValid,gen};
 }
 void lab_audio_log(FILE *out) {
-    unsigned n,r,d,done,ct,spf,gap_count;float db;
+    unsigned n,r,d,done,ct,spf,gap_count,rtp_skips;float db;
     pthread_mutex_lock(&lock);
-    n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;gap_count=gaps;
+    n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;gap_count=gaps;rtp_skips=transportSkips;
     pthread_mutex_unlock(&lock);
+    fprintf(out," aqIdleResets=%u aqRtpSkips=%u",idleResets,rtp_skips);
     fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d aqStall=%u aqRecover=%u aqRetry=%u aqGap=%u aqHW=%u aqHWStatus=%d aqVolStatus=%d\n",
         ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db,stalls,recoveries,recovery_attempts,gap_count,hardware_running,(int)running_status,(int)volume_status);
 }

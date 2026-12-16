@@ -15,6 +15,7 @@ void lab_audio_receive(unsigned ct,const void *bytes,size_t len);
 void lab_audio_receive_timed(unsigned ct,const void *bytes,size_t len,uint64_t pts);
 typedef struct { int av,valid,feed,feedValid; unsigned generation; } LabAudioSyncReading;
 LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t videoTick);
+void lab_audio_transport_skip(void);
 void lab_audio_volume(float db);
 double lab_audio_get_volume(void);
 void lab_audio_pump(void);

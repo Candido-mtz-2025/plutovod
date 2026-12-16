@@ -18,6 +18,7 @@ LabAudioSyncReading lab_audio_sync_log(FILE *out,uint64_t videoPts,uint64_t vide
 void lab_audio_transport_skip(void);
 void lab_audio_volume(float db);
 double lab_audio_get_volume(void);
+int lab_audio_request_skew_repair(unsigned generation);
 void lab_audio_pump(void);
 void lab_audio_log(FILE *out);
 #endif

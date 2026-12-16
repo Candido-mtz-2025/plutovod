@@ -40,6 +40,9 @@ static unsigned appliedVolumeValid;
 static unsigned clockRepairs,clockWindowRepairs;
 static uint64_t clockLastRepair,clockWindowTick;
 static int clockAheadMs;
+/* RX62: one bounded, evidence-gated A/V rebase per receiver session. */
+static unsigned skewPending,skewGeneration,skewRequests,skewRepairs,skewCancels;
+static uint64_t skewTick;
 static OSStatus running_status,volume_status;
 static mach_timebase_info_data_t audio_timebase;
 static double elapsed_seconds(uint64_t now,uint64_t then) {
@@ -68,6 +71,7 @@ static void dispose_queue(void) {
     lastActualStart=-1;lastActualFlags=0;
     clockBadStreak=clockBadWindow=clockWatchRx=clockWatchDone=clockRepairPending=0;
     appliedVolumeValid=0;
+    if(skewPending){skewPending=0;skewCancels++;}
     clockAheadMs=0;
 }
 void lab_audio_begin(void) {
@@ -82,6 +86,7 @@ void lab_audio_begin(void) {
     watch_tick=retry_tick=last_packet_tick=query_tick=0;mach_timebase_info(&audio_timebase);
     gaps=stopped_checks=hardware_running=idleResets=0;running_status=volume_status=0;
     clockRepairs=clockWindowRepairs=0;clockLastRepair=clockWindowTick=0;
+    skewPending=skewGeneration=skewRequests=skewRepairs=skewCancels=0;skewTick=0;
     session_status=create_status=cookie_status=enqueue_status=start_status=0;
 }
 void lab_audio_set_delay_ms(unsigned ms) { if(!queue)delay_ms=(ms==40||ms==80)?ms:0; }
@@ -161,6 +166,21 @@ static int open_queue(unsigned spf) {
     if(timeline_status)timeline=NULL;
     created++;return 1;
 }
+int lab_audio_request_skew_repair(unsigned gen) {
+    /* Main-thread call after a sustained valid clock/PTS measurement.
+       Never try to fix sender lateness with a queue restart. */
+    if(skewRequests||!queue||!started||failed||clockRepairPending||clockAheadMs||gen!=seen_generation)return 0;
+    uint64_t now=mach_absolute_time();
+    unsigned busy=0,ready;
+    pthread_mutex_lock(&lock);
+    for(unsigned k=0;k<SLOTS;k++)busy+=used[k]!=0;
+    ready=active&&format_ct==8&&gen==generation&&!busy&&last_packet_tick&&
+        now>=last_packet_tick&&elapsed_seconds(now,last_packet_tick)<0.08;
+    pthread_mutex_unlock(&lock);
+    if(!ready)return 0;
+    skewRequests++;skewGeneration=gen;skewTick=now;skewPending=1;
+    return 1;
+}
 void lab_audio_pump(void) {
     unsigned g,ct,spf,n,i,j,rx,done;float db;AudioQueueRef q;
     uint64_t now=mach_absolute_time();
@@ -193,6 +213,32 @@ void lab_audio_pump(void) {
             query_tick=0;stopped_checks=hardware_running=0;
             watch_tick=now;watch_rx=rx;watch_done=done;
             return;
+        }
+    }
+    /* Preserve the proven 12-packet startup reserve. While the mapped
+       old queue has >=180ms of lead over playback (verified by caller),
+       collect a fresh group reserve for at most 200ms. No network or
+       video reset. Abort on silence, generation change or clock failure.
+       The current queue continues playing while reserve is collected. */
+    if(skewPending){
+        unsigned fresh=0,busy=0,currentGeneration;
+        pthread_mutex_lock(&lock);
+        currentGeneration=generation;n=count;
+        for(i=0;i<SLOTS;i++)busy+=used[i]!=0;
+        fresh=last_packet_tick&&now>=last_packet_tick&&
+            elapsed_seconds(now,last_packet_tick)<0.08;
+        pthread_mutex_unlock(&lock);
+        if(!queue||!started||failed||clockRepairPending||!fresh||
+           g!=currentGeneration||g!=skewGeneration||elapsed_seconds(now,skewTick)>=0.20){
+            skewPending=0;skewCancels++;
+        }else if(!busy){
+            if(n<GROUP*3)return;
+            /* Rebase only after the replacement reserve is already here.
+               Do not discard the ring or manufacture timestamps. */
+            skewPending=0;skewRepairs++;
+            dispose_queue();
+            watch_tick=now;watch_rx=rx;watch_done=done;
+            query_tick=0;stopped_checks=hardware_running=0;
         }
     }
     /* Only the main-thread pump owns queue disposal. Do not flush the
@@ -383,7 +429,7 @@ void lab_audio_log(FILE *out) {
     pthread_mutex_lock(&lock);
     n=count;r=received;d=dropped;done=returned;ct=format_ct;spf=format_spf;db=volume_db;gap_count=gaps;rtp_skips=transportSkips;
     pthread_mutex_unlock(&lock);
-    fprintf(out," aqIdleResets=%u aqRtpSkips=%u",idleResets,rtp_skips);
+    fprintf(out," aqIdleResets=%u aqRtpSkips=%u aqSkewRequests=%u aqSkewRepairs=%u aqSkewCancels=%u aqSkewPending=%u",idleResets,rtp_skips,skewRequests,skewRepairs,skewCancels,skewPending);
     fprintf(out," aqCt=%u aqSpf=%u aqRx=%u aqDepth=%u aqDrop=%u aqDone=%u aqCreated=%u aqQueued=%u aqRun=%u aqFail=%u aqSession=%d aqCreate=%d aqCookie=%d aqEnqueue=%d aqStart=%d aqDb=%d aqStall=%u aqRecover=%u aqRetry=%u aqGap=%u aqHW=%u aqHWStatus=%d aqVolStatus=%d\n",
         ct,spf,r,n,d,done,created,queued,started,failed,(int)session_status,(int)create_status,(int)cookie_status,(int)enqueue_status,(int)start_status,(int)db,stalls,recoveries,recovery_attempts,gap_count,hardware_running,(int)running_status,(int)volume_status);
 }

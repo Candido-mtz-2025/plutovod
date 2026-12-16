@@ -383,9 +383,9 @@ static void LabReleaseHeld(LabHeldImage f) {
 @interface LabLiveSurface : NSObject <UIGestureRecognizerDelegate> {
     LabZoomViewport *view;
     CGFloat pinchStart;
-    UIButton *audioButton,*exitButton,*gpuButton,*paceButton,*advancedButton;
+    UIButton *audioButton,*exitButton,*advancedButton;
     BOOL advancedVisible,fullHDTrial;
-    UISegmentedControl *liveFPS,*liveSync;
+    UISegmentedControl *liveSync;
     UILabel *fpsLabel;
     unsigned selectedFPS,fpsBaseCount;
     CFAbsoluteTime fpsBaseTime;
@@ -402,6 +402,9 @@ static void LabReleaseHeld(LabHeldImage f) {
     mach_timebase_info_data_t presentTimebase;
     BOOL timerRequested,closed,full,gpuDisabled,gpuManualCPU,paceEnabled;
     CFTimeInterval lastGPUVsync;
+    uint64_t pendingArrival,lastGPUEnd;
+    double lastGPUCostMs;
+    BOOL adaptiveDeferred;
     unsigned presented,dropped;
     unsigned epoch;
 }
@@ -409,15 +412,12 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(BOOL)wantsGPU;
 -(BOOL)submitPixel:(CVPixelBufferRef)pixel inset:(CGSize)value pts:(uint64_t)pts;
 -(void)ensureDriver;
--(void)toggleGPU:(id)sender;
--(void)togglePace:(id)sender;
 -(void)toggleAdvanced:(id)sender;
 -(void)setFullHDTrial:(BOOL)enabled;
 -(void)enableDefaultPace;
 -(void)presentTick:(id)timer;
 -(void)setDelayMs:(unsigned)ms;
 -(void)setLocalFPS:(unsigned)fps;
--(void)changeLocalFPS:(id)sender;
 -(void)changeLocalSync:(id)sender;
 -(void)updateFPSLabel;
 -(void)discardHeld;
@@ -450,7 +450,7 @@ static void LabReleaseHeld(LabHeldImage f) {
         }else{
             if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;pthread_mutex_lock(&diagnosticMutex);diagnostic.pendingReplace++;pthread_mutex_unlock(&diagnosticMutex);}
             if(pending){[pending release];pending=nil;dropped++;}
-            pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;
+            pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;pendingArrival=mach_absolute_time();
         }
         [self ensureDriver];return YES;
     }
@@ -458,37 +458,8 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)setFullHDTrial:(BOOL)enabled { @synchronized(self){fullHDTrial=enabled;} }
 -(void)enableDefaultPace { @synchronized(self){paceEnabled=YES;pthread_mutex_lock(&diagnosticMutex);diagnostic.paceEnabled=1;pthread_mutex_unlock(&diagnosticMutex);} }
 -(void)toggleAdvanced:(id)sender { (void)sender;advancedVisible=!advancedVisible;[self showControls]; }
--(void)toggleGPU:(id)sender {
-    (void)sender;if(fullHDTrial)return;
-    @synchronized(self){
-        if(!gpuDisabled)gpuManualCPU=!gpuManualCPU;
-        lastGPUVsync=0;
-        if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}
-        if(pending){[pending release];pending=nil;dropped++;}
-        dropped+=heldCount;[self discardHeld];
-    }
-    [self showControls];
-}
--(void)togglePace:(id)sender {
-    (void)sender;
-    @synchronized(self){
-        if(selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60){
-            paceEnabled=!paceEnabled;lastGPUVsync=0;
-            pthread_mutex_lock(&diagnosticMutex);diagnostic.paceEnabled=paceEnabled?1:0;pthread_mutex_unlock(&diagnosticMutex);
-        }
-    }
-    [self showControls];
-}
 -(void)setLocalFPS:(unsigned)fps {
     @synchronized(self){if(selectedFPS!=fps)lastGPUVsync=0;selectedFPS=fps;}
-}
--(void)changeLocalFPS:(id)sender {
-    (void)sender;
-    NSInteger i=liveFPS.selectedSegmentIndex;
-    if(i<0||i>4)return;
-    const unsigned rates[]={15,18,20,24,30};
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LabLiveFPS" object:[NSNumber numberWithUnsignedInt:rates[i]]];
-    [self showControls];
 }
 -(void)changeLocalSync:(id)sender {
     (void)sender;
@@ -613,8 +584,26 @@ static void LabReleaseHeld(LabHeldImage f) {
         diagnostic.paceActive=paceEnabled&&!advancedImmediate&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
         BOOL wouldDefer=lastGPUVsync>0&&vsync>=lastGPUVsync&&vsync-lastGPUVsync<0.024;
         BOOL defer=pace&&wouldDefer;
-        if(defer)diagnostic.paceDefers++;
-        if(advancedImmediate&&readyGPU&&wouldDefer)diagnostic.paceBypass++;
+        /* RX61: defer at most one display tick per presented picture.
+           Unlike the old fixed vsync gate, estimate the actual completion
+           gap. Never defer an older pending picture, a late stream, a
+           delayed/CPU route, or a non-60Hz display. */
+        BOOL adaptive=NO;
+        if(advancedImmediate&&paceEnabled&&readyGPU&&!adaptiveDeferred&&
+           lastGPUVsync>0&&vsync>lastGPUVsync&&lastGPUEnd&&now>=lastGPUEnd&&
+           pendingArrival&&now>=pendingArrival&&presentTimebase.denom){
+            double scale=(double)presentTimebase.numer/presentTimebase.denom/1e6;
+            double predicted=(now-lastGPUEnd)*scale+lastGPUCostMs;
+            double age=(now-pendingArrival)*scale;
+            double tickMs=presentLink.duration*1000.0;
+            adaptive=lastGPUCostMs>0&&lastGPUCostMs<=20.0&&
+                tickMs>=10.0&&tickMs<=20.0&&age<=10.0&&
+                predicted<25.0&&predicted+tickMs>=25.0&&predicted+tickMs<=42.0;
+            if(adaptive){adaptiveDeferred=YES;diagnostic.adaptiveDefers++;}
+        }
+        if(defer||adaptive)diagnostic.paceDefers++;
+        if(advancedImmediate&&readyGPU&&wouldDefer&&!adaptive)diagnostic.paceBypass++;
+        if(adaptive)defer=YES;
         pthread_mutex_unlock(&diagnosticMutex);
         if(defer)return;
         if(delayMs&&holdTimebase.denom){
@@ -701,7 +690,7 @@ static void LabReleaseHeld(LabHeldImage f) {
                 diagnostic.gpuRenderStatus=status;
                 if(status)diagnostic.gpuRenderFailures++;else diagnostic.gpuFrames++;
                 pthread_mutex_unlock(&diagnosticMutex);
-                if(!status){@synchronized(self){if(token==epoch)lastGPUVsync=vsync;}}
+                if(!status){@synchronized(self){if(token==epoch){lastGPUVsync=vsync;lastGPUEnd=end;lastGPUCostMs=(double)us/1000.0;adaptiveDeferred=NO;}}}
                 if(status){
                     @synchronized(self){gpuDisabled=YES;lastGPUVsync=0;if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}dropped+=heldCount;[self discardHeld];}
                     CVPixelBufferRelease(nextPixel);[next release];return;
@@ -760,25 +749,18 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)showControls {
     if(!view||!full)return;
     [self cancelControlsTimer];
-    unsigned fps,ms,count;@synchronized(self){fps=selectedFPS;ms=delayMs;count=presented;}
-    liveFPS.selectedSegmentIndex=fps==15?0:fps==18?1:fps==20?2:fps==24?3:fps==30?4:UISegmentedControlNoSegment;
+    unsigned ms,count;@synchronized(self){ms=delayMs;count=presented;}
     liveSync.selectedSegmentIndex=ms==30?1:ms==60?2:0;
     if(advancedVisible&&fpsLabel.hidden){fpsBaseCount=count;fpsBaseTime=CACurrentMediaTime();fpsLabel.text=@"FPS local: medindo...";}
-    BOOL failed;@synchronized(self){failed=gpuDisabled;}
-    [gpuButton setTitle:failed?@"CPU (falha)":([self wantsGPU]?@"GPU ligada":@"CPU ligada") forState:UIControlStateNormal];
-    gpuButton.enabled=!failed&&ms<=60&&!fullHDTrial;gpuButton.hidden=!advancedVisible;
-    BOOL pacing;@synchronized(self){pacing=paceEnabled;}
-    paceButton.hidden=!advancedVisible;paceButton.enabled=fps==30&&[self wantsGPU];
-    [paceButton setTitle:pacing?@"Cadencia: regular":@"Cadencia: original" forState:UIControlStateNormal];
     advancedButton.hidden=NO;[advancedButton setTitle:advancedVisible?@"Fechar ajustes":@"Ajustes" forState:UIControlStateNormal];
-    liveFPS.enabled=!fullHDTrial;liveSync.enabled=!fullHDTrial;
-    audioButton.hidden=NO;exitButton.hidden=NO;liveFPS.hidden=YES;liveSync.hidden=!advancedVisible||fullHDTrial;fpsLabel.hidden=!advancedVisible;
+    liveSync.enabled=!fullHDTrial;
+    audioButton.hidden=NO;exitButton.hidden=NO;liveSync.hidden=!advancedVisible||fullHDTrial;fpsLabel.hidden=!advancedVisible;
     controlsTimer=[[NSTimer timerWithTimeInterval:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
     [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
 }
 -(void)hideControls {
     [self cancelControlsTimer];
-    advancedVisible=NO;advancedButton.hidden=YES;paceButton.hidden=YES;gpuButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveFPS.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
+    advancedVisible=NO;advancedButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
 }
 -(void)hideControlsTick:(NSTimer *)timer { if(timer==controlsTimer)[self hideControls]; }
 -(void)pinch:(UIPinchGestureRecognizer *)gesture {
@@ -808,7 +790,7 @@ static void LabReleaseHeld(LabHeldImage f) {
         [pending release];pending=nil;
         if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;}
         [self discardHeld];
-        lastGPUVsync=0;
+        lastGPUVsync=0;lastGPUEnd=0;pendingArrival=0;lastGPUCostMs=0;adaptiveDeferred=NO;
         unsigned token=++epoch;
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL current;
@@ -818,7 +800,7 @@ static void LabReleaseHeld(LabHeldImage f) {
                 [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
-                audioButton=nil;exitButton=nil;gpuButton=nil;paceButton=nil;advancedButton=nil;liveFPS=nil;liveSync=nil;fpsLabel=nil;
+                audioButton=nil;exitButton=nil;advancedButton=nil;liveSync=nil;fpsLabel=nil;
             }
         });
     }

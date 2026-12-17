@@ -17,6 +17,7 @@
 #include "LabLiveVideo.h"
 #include "avc_bridge.h"
 #include "LabAutoCrop.h"
+#include "LabFramePace.h"
 
 static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
 static LabDiag diagnostic;
@@ -403,8 +404,10 @@ static void LabReleaseHeld(LabHeldImage f) {
     BOOL timerRequested,closed,full,gpuDisabled,gpuManualCPU,paceEnabled;
     CFTimeInterval lastGPUVsync;
     uint64_t pendingArrival,lastGPUEnd;
-    double lastGPUCostMs;
-    BOOL adaptiveDeferred;
+    double lastGPUCostMs,previousGPUCostMs;
+    uint64_t lastGPUPts;
+    BOOL adaptiveDeferred,phasePending;
+    unsigned phaseFailures;
     unsigned presented,dropped;
     unsigned epoch;
 }
@@ -416,6 +419,7 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)setFullHDTrial:(BOOL)enabled;
 -(void)enableDefaultPace;
 -(void)presentTick:(id)timer;
+-(void)notePhaseOutcome:(BOOL)good replaced:(BOOL)replaced;
 -(void)setDelayMs:(unsigned)ms;
 -(void)setLocalFPS:(unsigned)fps;
 -(void)changeLocalSync:(id)sender;
@@ -437,6 +441,18 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)counts:(LabVideoStats *)out;
 @end
 @implementation LabLiveSurface
+/* Caller holds the surface lock, not diagnosticMutex. Three consecutive
+   adverse extension outcomes quarantine RX63's extra deferrals for the
+   current surface epoch; the original RX62 decision remains available. */
+-(void)notePhaseOutcome:(BOOL)good replaced:(BOOL)replaced {
+    pthread_mutex_lock(&diagnosticMutex);
+    if(replaced)diagnostic.phaseReplaces++;
+    else {diagnostic.phaseShown++;if(!good)diagnostic.phaseMisses++;}
+    unsigned prior=phaseFailures;
+    phaseFailures=lab_frame_pace_strikes(prior,good);
+    if(prior<3&&phaseFailures==3)diagnostic.phaseGuardTrips++;
+    pthread_mutex_unlock(&diagnosticMutex);
+}
 -(BOOL)wantsGPU {
     @synchronized(self){return !closed&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&(!delayMs||holdTimebase.denom);}
 }
@@ -448,7 +464,11 @@ static void LabReleaseHeld(LabHeldImage f) {
             if(pending){[pending release];pending=nil;dropped++;}
             [self appendHeld:(LabHeldImage){nil,value,pts,mach_absolute_time(),CVPixelBufferRetain(pixel)}];
         }else{
-            if(pendingPixel){CVPixelBufferRelease(pendingPixel);dropped++;pthread_mutex_lock(&diagnosticMutex);diagnostic.pendingReplace++;pthread_mutex_unlock(&diagnosticMutex);}
+            if(pendingPixel){
+                if(phasePending){phasePending=NO;[self notePhaseOutcome:NO replaced:YES];}
+                CVPixelBufferRelease(pendingPixel);dropped++;
+                pthread_mutex_lock(&diagnosticMutex);diagnostic.pendingReplace++;pthread_mutex_unlock(&diagnosticMutex);
+            }
             if(pending){[pending release];pending=nil;dropped++;}
             pendingPixel=CVPixelBufferRetain(pixel);pendingInset=value;pendingPts=pts;pendingArrival=mach_absolute_time();
         }
@@ -459,7 +479,7 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)enableDefaultPace { @synchronized(self){paceEnabled=YES;pthread_mutex_lock(&diagnosticMutex);diagnostic.paceEnabled=1;pthread_mutex_unlock(&diagnosticMutex);} }
 -(void)toggleAdvanced:(id)sender { (void)sender;advancedVisible=!advancedVisible;[self showControls]; }
 -(void)setLocalFPS:(unsigned)fps {
-    @synchronized(self){if(selectedFPS!=fps)lastGPUVsync=0;selectedFPS=fps;}
+    @synchronized(self){if(selectedFPS!=fps){lastGPUVsync=0;lastGPUPts=0;lastGPUCostMs=previousGPUCostMs=0;phasePending=NO;}selectedFPS=fps;}
 }
 -(void)changeLocalSync:(id)sender {
     (void)sender;
@@ -488,7 +508,7 @@ static void LabReleaseHeld(LabHeldImage f) {
         if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}
         dropped+=heldCount;
         [self discardHeld];
-        delayMs=selected;lastGPUVsync=0;mach_timebase_info(&holdTimebase);
+        delayMs=selected;lastGPUVsync=0;lastGPUPts=0;lastGPUCostMs=previousGPUCostMs=0;phasePending=NO;mach_timebase_info(&holdTimebase);
         pthread_mutex_lock(&diagnosticMutex);
         diagnostic.videoDelay=delayMs;diagnostic.videoHoldMs=0;diagnostic.videoQueue=0;
         pthread_mutex_unlock(&diagnosticMutex);
@@ -520,7 +540,10 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)submit:(UIImage *)image inset:(CGSize)value pts:(uint64_t)pts {
     @synchronized(self) {
         if(closed)return;
-        if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}
+        if(pendingPixel){
+            if(phasePending){phasePending=NO;[self notePhaseOutcome:NO replaced:YES];}
+            CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;
+        }
         if(delayMs&&holdTimebase.denom){
             [self appendHeld:(LabHeldImage){[image retain],value,pts,mach_absolute_time(),NULL}];
         }else{
@@ -560,6 +583,7 @@ static void LabReleaseHeld(LabHeldImage f) {
     CGSize nextInset=CGSizeZero;
     uint64_t nextPts=0;
     unsigned token;
+    BOOL phaseFrame=NO;
     @synchronized(self) {
         if(closed)return;
         token=epoch;
@@ -584,22 +608,24 @@ static void LabReleaseHeld(LabHeldImage f) {
         diagnostic.paceActive=paceEnabled&&!advancedImmediate&&selectedFPS==30&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&vsync>0&&!catchup&&diagnostic.copyFPS==30;
         BOOL wouldDefer=lastGPUVsync>0&&vsync>=lastGPUVsync&&vsync-lastGPUVsync<0.024;
         BOOL defer=pace&&wouldDefer;
-        /* RX61: defer at most one display tick per presented picture.
-           Unlike the old fixed vsync gate, estimate the actual completion
-           gap. Never defer an older pending picture, a late stream, a
-           delayed/CPU route, or a non-60Hz display. */
+        /* RX63: retain the RX61/62 rule unchanged. Extend freshness only
+           for a regular successor PTS on the adjacent 60Hz tick and only
+           when both previous GPU costs predict a safe completion window.
+           Still at most one deferred refresh; no extra retained image. */
         BOOL adaptive=NO;
         if(advancedImmediate&&paceEnabled&&readyGPU&&!adaptiveDeferred&&
            lastGPUVsync>0&&vsync>lastGPUVsync&&lastGPUEnd&&now>=lastGPUEnd&&
            pendingArrival&&now>=pendingArrival&&presentTimebase.denom){
             double scale=(double)presentTimebase.numer/presentTimebase.denom/1e6;
-            double predicted=(now-lastGPUEnd)*scale+lastGPUCostMs;
+            double elapsed=(now-lastGPUEnd)*scale;
             double age=(now-pendingArrival)*scale;
             double tickMs=presentLink.duration*1000.0;
-            adaptive=lastGPUCostMs>0&&lastGPUCostMs<=20.0&&
-                tickMs>=10.0&&tickMs<=20.0&&age<=10.0&&
-                predicted<25.0&&predicted+tickMs>=25.0&&predicted+tickMs<=42.0;
+            unsigned decision=lab_frame_pace_decision(elapsed,age,tickMs,
+                lastGPUCostMs,previousGPUCostMs,(vsync-lastGPUVsync)*1000.0,
+                pendingPts,lastGPUPts,phaseFailures>=3);
+            adaptive=decision!=0;
             if(adaptive){adaptiveDeferred=YES;diagnostic.adaptiveDefers++;}
+            if(decision==2){phasePending=YES;diagnostic.phaseDefers++;}
         }
         if(defer||adaptive)diagnostic.paceDefers++;
         if(advancedImmediate&&readyGPU&&wouldDefer&&!adaptive)diagnostic.paceBypass++;
@@ -625,6 +651,7 @@ static void LabReleaseHeld(LabHeldImage f) {
             pthread_mutex_unlock(&diagnosticMutex);
         }else{
             next=pending;nextPixel=pendingPixel;nextInset=pendingInset;nextPts=pendingPts;pending=nil;pendingPixel=NULL; /* transfer ownership */
+            phaseFrame=phasePending;phasePending=NO;
         }
     }
     [self updateFPSLabel];
@@ -690,9 +717,16 @@ static void LabReleaseHeld(LabHeldImage f) {
                 diagnostic.gpuRenderStatus=status;
                 if(status)diagnostic.gpuRenderFailures++;else diagnostic.gpuFrames++;
                 pthread_mutex_unlock(&diagnosticMutex);
-                if(!status){@synchronized(self){if(token==epoch){lastGPUVsync=vsync;lastGPUEnd=end;lastGPUCostMs=(double)us/1000.0;adaptiveDeferred=NO;}}}
+                if(!status){@synchronized(self){if(token==epoch){
+                    if(phaseFrame&&lastGPUEnd&&end>=lastGPUEnd&&presentTimebase.denom){
+                        double gap=(double)(end-lastGPUEnd)*presentTimebase.numer/presentTimebase.denom/1e6;
+                        [self notePhaseOutcome:(gap>=25.0&&gap<42.0) replaced:NO];
+                    }
+                    lastGPUVsync=vsync;lastGPUEnd=end;lastGPUPts=nextPts;
+                    previousGPUCostMs=lastGPUCostMs;lastGPUCostMs=(double)us/1000.0;adaptiveDeferred=NO;
+                }}}
                 if(status){
-                    @synchronized(self){gpuDisabled=YES;lastGPUVsync=0;if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}dropped+=heldCount;[self discardHeld];}
+                    @synchronized(self){gpuDisabled=YES;lastGPUVsync=0;phasePending=NO;if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;dropped++;}dropped+=heldCount;[self discardHeld];}
                     CVPixelBufferRelease(nextPixel);[next release];return;
                 }
             }else [view setPicture:next inset:nextInset];
@@ -790,7 +824,7 @@ static void LabReleaseHeld(LabHeldImage f) {
         [pending release];pending=nil;
         if(pendingPixel){CVPixelBufferRelease(pendingPixel);pendingPixel=NULL;}
         [self discardHeld];
-        lastGPUVsync=0;lastGPUEnd=0;pendingArrival=0;lastGPUCostMs=0;adaptiveDeferred=NO;
+        lastGPUVsync=0;lastGPUEnd=0;pendingArrival=0;lastGPUPts=0;lastGPUCostMs=previousGPUCostMs=0;adaptiveDeferred=phasePending=NO;phaseFailures=0;
         unsigned token=++epoch;
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL current;

@@ -83,6 +83,7 @@ typedef struct {
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
     unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
     unsigned paceBypass,adaptiveDefers;
+    unsigned phaseDefers,phaseShown,phaseReplaces,phaseMisses,phaseGuardTrips;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

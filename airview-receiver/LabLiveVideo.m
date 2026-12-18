@@ -18,6 +18,7 @@
 #include "avc_bridge.h"
 #include "LabAutoCrop.h"
 #include "LabCatchup.h"
+#include "LabTheme.h"
 
 static pthread_mutex_t diagnosticMutex=PTHREAD_MUTEX_INITIALIZER;
 static LabDiag diagnostic;
@@ -650,30 +651,31 @@ static void LabReleaseHeld(LabHeldImage f) {
                 UIPinchGestureRecognizer *pinch=[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinch:)];
                 tap.delegate=self;doubleTap.delegate=self;pinch.delegate=self;
                 [view addGestureRecognizer:pinch];[pinch release];
-                audioButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
+                audioButton=[UIButton buttonWithType:UIButtonTypeCustom];LabOverlayTheme(audioButton);
                 audioButton.frame=CGRectMake(view.bounds.size.width-208,8,112,44);
                 audioButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
                 [audioButton setTitle:@"Reativar som" forState:UIControlStateNormal];
                 [audioButton addTarget:self action:@selector(restartAudio:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:audioButton];audioButton.hidden=YES;
-                exitButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
+                exitButton=[UIButton buttonWithType:UIButtonTypeCustom];LabOverlayTheme(exitButton);
                 exitButton.frame=CGRectMake(view.bounds.size.width-88,8,80,44);
                 exitButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
                 [exitButton setTitle:@"Sair" forState:UIControlStateNormal];
                 [exitButton addTarget:self action:@selector(exitFull:) forControlEvents:UIControlEventTouchUpInside];
                 [view addSubview:exitButton];exitButton.hidden=YES;
-                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30 ms",@"+60 ms",nil]] autorelease];
+                liveSync=[[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Vídeo 0",@"+30 ms",@"+60 ms",nil]] autorelease];
                 liveSync.frame=CGRectMake(8,60,view.bounds.size.width-16,38);
                 liveSync.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-                liveSync.segmentedControlStyle=UISegmentedControlStyleBar;
+                LabSegmentTheme(liveSync);
                 [liveSync addTarget:self action:@selector(changeLocalSync:) forControlEvents:UIControlEventValueChanged];
                 [view addSubview:liveSync];liveSync.hidden=YES;
                 fpsLabel=[[[UILabel alloc] initWithFrame:CGRectMake(8,8,240,44)] autorelease];
-                fpsLabel.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];
+                fpsLabel.backgroundColor=[UIColor colorWithWhite:0.035 alpha:0.94];
+                fpsLabel.layer.cornerRadius=8;fpsLabel.clipsToBounds=YES;
                 fpsLabel.textColor=[UIColor whiteColor];fpsLabel.font=[UIFont systemFontOfSize:16];
                 fpsLabel.textAlignment=UITextAlignmentCenter;
                 [view addSubview:fpsLabel];fpsLabel.hidden=YES;
-                advancedButton=[UIButton buttonWithType:UIButtonTypeRoundedRect];
+                advancedButton=[UIButton buttonWithType:UIButtonTypeCustom];LabOverlayTheme(advancedButton);
                 advancedButton.frame=CGRectMake(8,8,128,44);
                 [advancedButton setTitle:@"Ajustes" forState:UIControlStateNormal];
                 [advancedButton addTarget:self action:@selector(toggleAdvanced:) forControlEvents:UIControlEventTouchUpInside];

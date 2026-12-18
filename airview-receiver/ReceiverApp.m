@@ -11,6 +11,7 @@
 #include "raop.h"
 #include "LabLiveVideo.h"
 #include "LabAudio.h"
+#include "LabTheme.h"
 
 @interface LabReceiverController : UIViewController
 @end
@@ -20,7 +21,8 @@
 @interface Receiver : NSObject <UIApplicationDelegate> {
     UIWindow *window;
     UIViewController *controller;
-    UILabel *status;
+    UILabel *status,*qualityLabel;
+    UIView *menu;
     UIButton *toggle,*pinToggle,*settingsButton,*autoButton;
     BOOL settingsOpen,autoSync,fullHDTrial;
     unsigned syncBadStreak,syncRepairs,syncGeneration,manualAudioRestarts;
@@ -173,23 +175,24 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 }
 -(void)updateSettings {
     BOOL show=settingsOpen,details=show&&advancedOpen;
+    qualityLabel.hidden=!show;
     LabHDProfile p=lab_hd_profile(hdFPS);
     NSString *label=[NSString stringWithFormat:@"%ux%u / %u FPS - %@",p.width,p.height,p.fps,hdFPS==31?@"Fluidez":hdFPS==33?@"Equilibrado":hdFPS==35?@"Alta qualidade":hdFPS==20?@"Nitidez":@"Experimental"];
     NSArray *titles=[NSArray arrayWithObjects:@"854x480 / 30 FPS - Leve",@"1280x720 / 30 FPS - HD",label,nil];
     for(NSInteger i=0;i<3;i++){
         UIButton *b=profileButtons[i];
         b.hidden=!show;b.enabled=!raop;
-        b.backgroundColor=i==selectedProfile?[UIColor colorWithRed:0.15 green:0.34 blue:0.58 alpha:1]:[UIColor colorWithRed:0.13 green:0.17 blue:0.23 alpha:1];
+        LabProfileTheme(b,i==selectedProfile);
         [b setTitle:[NSString stringWithFormat:@"%@  %@",i==selectedProfile?@"✓":@"○",[titles objectAtIndex:i]] forState:UIControlStateNormal];
     }
     advancedSettings.hidden=!show;
-    [advancedSettings setTitle:advancedOpen?@"Ocultar ajustes avancados":@"Ajustes avancados" forState:UIControlStateNormal];
+    [advancedSettings setTitle:advancedOpen?@"Ocultar ajustes avançados":@"Ajustes avançados" forState:UIControlStateNormal];
     videoSync.hidden=!details||selectedProfile==2;pinToggle.hidden=!details;autoButton.hidden=!details;
     turboButton.hidden=!details||selectedProfile!=2;
     LabHDProfile next=lab_hd_profile(lab_hd_next(hdFPS));
-    [turboButton setTitle:[NSString stringWithFormat:@"Proximo: %ux%u / %u FPS",next.width,next.height,next.fps] forState:UIControlStateNormal];
-    [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
-    [settingsButton setTitle:show?@"Fechar":@"Ajustes" forState:UIControlStateNormal];
+    [turboButton setTitle:[NSString stringWithFormat:@"Próximo perfil: %ux%u / %u FPS",next.width,next.height,next.fps] forState:UIControlStateNormal];
+    [pinToggle setTitle:requirePin?@"Código: ligado":@"Código: desligado" forState:UIControlStateNormal];
+    [settingsButton setTitle:show?@"Ocultar ajustes":@"Ajustes" forState:UIControlStateNormal];
     videoSync.enabled=selectedProfile!=2;
     [autoButton setTitle:autoSync?@"Auto som: ligado":@"Auto som: desligado" forState:UIControlStateNormal];
 }
@@ -223,63 +226,75 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     statsLock=[[NSObject alloc] init];
     window=[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     controller=[[LabReceiverController alloc] init];
-    controller.view.backgroundColor=[UIColor colorWithRed:0.055 green:0.075 blue:0.11 alpha:1];
-    status=[[UILabel alloc] initWithFrame:CGRectMake(12,12,window.bounds.size.width-24,65)];
-    status.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-    status.numberOfLines=3;status.textAlignment=UITextAlignmentCenter;
-    status.font=[UIFont systemFontOfSize:16];status.textColor=[UIColor whiteColor];
+    window.backgroundColor=[UIColor blackColor];
+    controller.view.backgroundColor=[UIColor blackColor];
+    [app setStatusBarStyle:UIStatusBarStyleBlackOpaque];
+    /* Menu remains centered horizontally in portrait and landscape.
+       Keep the running header within the existing 184pt video inset. */
+    const CGFloat width=MIN(660.0,controller.view.bounds.size.width-48.0);
+    menu=[[UIView alloc] initWithFrame:CGRectMake((controller.view.bounds.size.width-width)/2.0,0,width,566)];
+    menu.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin;
+    menu.backgroundColor=[UIColor clearColor];
+    [controller.view addSubview:menu];
+    [menu release]; /* controller.view owns it */
+    UILabel *brand=[[[UILabel alloc] initWithFrame:CGRectMake(0,10,width-110,42)] autorelease];
+    brand.text=@"AirView";brand.font=[UIFont boldSystemFontOfSize:32];
+    brand.textColor=LabGray(0.96);brand.backgroundColor=[UIColor clearColor];
+    [menu addSubview:brand];
+    UILabel *version=[[[UILabel alloc] initWithFrame:CGRectMake(width-90,19,90,23)] autorelease];
+    version.text=@"RX65";version.font=[UIFont systemFontOfSize:15];
+    version.textColor=LabGray(0.60);version.backgroundColor=[UIColor clearColor];version.textAlignment=UITextAlignmentRight;
+    [menu addSubview:version];
+    status=[[UILabel alloc] initWithFrame:CGRectMake(0,52,width,52)];
+    status.numberOfLines=3;status.textAlignment=UITextAlignmentLeft;
+    status.font=[UIFont systemFontOfSize:16];status.textColor=LabGray(0.78);
     status.backgroundColor=[UIColor clearColor];
-    status.font=[UIFont boldSystemFontOfSize:21];
-    status.text=@"AirView\nPronto para conectar";
-    [controller.view addSubview:status];
+    status.text=@"Pronto para conectar";
+    [menu addSubview:status];
     toggle=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    toggle.frame=CGRectMake(12,85,window.bounds.size.width-152,44);
-    toggle.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    toggle.frame=CGRectMake(0,112,width-170,50);
     [toggle setTitle:@"Iniciar espelhamento" forState:UIControlStateNormal];
     [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventTouchUpInside];
-    [controller.view addSubview:toggle];
+    [menu addSubview:toggle];
     settingsButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    settingsButton.frame=CGRectMake(window.bounds.size.width-128,85,116,44);settingsButton.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;
-    [settingsButton addTarget:self action:@selector(toggleSettings:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:settingsButton];
+    settingsButton.frame=CGRectMake(width-158,112,158,50);
+    [settingsButton addTarget:self action:@selector(toggleSettings:) forControlEvents:UIControlEventTouchUpInside];[menu addSubview:settingsButton];
     pinToggle=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    pinToggle.frame=CGRectMake(12,426,window.bounds.size.width/2-18,44);
-    pinToggle.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleRightMargin;
+    pinToggle.frame=CGRectMake(0,506,(width-12)/2,46);
     [self loadPreferences];
-    [pinToggle setTitle:@"Codigo: desligado" forState:UIControlStateNormal];
+    [pinToggle setTitle:@"Código: desligado" forState:UIControlStateNormal];
     [pinToggle addTarget:self action:@selector(togglePin:) forControlEvents:UIControlEventTouchUpInside];
-    [controller.view addSubview:pinToggle];
+    [menu addSubview:pinToggle];
     settingsOpen=YES;
+    qualityLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,174,width,26)];
+    qualityLabel.text=@"Qualidade da imagem";
+    qualityLabel.font=[UIFont boldSystemFontOfSize:16];
+    qualityLabel.textColor=LabGray(0.68);qualityLabel.backgroundColor=[UIColor clearColor];
+    [menu addSubview:qualityLabel];[qualityLabel release];
     for(NSInteger i=0;i<3;i++){
         UIButton *b=[[UIButton buttonWithType:UIButtonTypeCustom] retain];profileButtons[i]=b;
-        b.frame=CGRectMake(12,148+i*56,window.bounds.size.width-24,48);
-        b.autoresizingMask=UIViewAutoresizingFlexibleWidth;b.tag=i;
-        b.titleLabel.font=[UIFont boldSystemFontOfSize:20];
-        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        b.layer.cornerRadius=8;b.clipsToBounds=YES;
+        b.frame=CGRectMake(0,204+i*62,width,54);b.tag=i;
+        LabButtonTheme(b,NO,19);
+        b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+        b.contentEdgeInsets=UIEdgeInsetsMake(0,18,0,18);
         [b addTarget:self action:@selector(qualityChanged:) forControlEvents:UIControlEventTouchUpInside];
-        [controller.view addSubview:b];
+        [menu addSubview:b];
     }
     advancedSettings=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    advancedSettings.frame=CGRectMake(12,320,window.bounds.size.width-24,42);
-    advancedSettings.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-    [advancedSettings addTarget:self action:@selector(toggleAdvancedSettings:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:advancedSettings];
-    videoSync=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Video 0",@"+30 ms",@"+60 ms",nil]];
-    videoSync.frame=CGRectMake(12,374,window.bounds.size.width-24,42);
-    videoSync.autoresizingMask=UIViewAutoresizingFlexibleWidth;videoSync.selectedSegmentIndex=selectedProfile==2?0:normalSyncChoice;
-    [videoSync addTarget:self action:@selector(changeVideoSync:) forControlEvents:UIControlEventValueChanged];[controller.view addSubview:videoSync];
+    advancedSettings.frame=CGRectMake(0,394,width,46);
+    [advancedSettings addTarget:self action:@selector(toggleAdvancedSettings:) forControlEvents:UIControlEventTouchUpInside];[menu addSubview:advancedSettings];
+    videoSync=[[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Vídeo 0",@"+30 ms",@"+60 ms",nil]];
+    videoSync.frame=CGRectMake(0,450,width,46);
+    LabSegmentTheme(videoSync);videoSync.selectedSegmentIndex=selectedProfile==2?0:normalSyncChoice;
+    [videoSync addTarget:self action:@selector(changeVideoSync:) forControlEvents:UIControlEventValueChanged];[menu addSubview:videoSync];
     autoButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    autoButton.frame=CGRectMake(window.bounds.size.width/2+6,426,window.bounds.size.width/2-18,44);
-    autoButton.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleLeftMargin;
-    [autoButton addTarget:self action:@selector(toggleAutoSync:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:autoButton];
+    autoButton.frame=CGRectMake((width+12)/2,506,(width-12)/2,46);
+    [autoButton addTarget:self action:@selector(toggleAutoSync:) forControlEvents:UIControlEventTouchUpInside];[menu addSubview:autoButton];
     turboButton=[[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    turboButton.frame=CGRectMake(12,374,window.bounds.size.width-24,42);turboButton.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-    [turboButton addTarget:self action:@selector(toggleTurbo:) forControlEvents:UIControlEventTouchUpInside];[controller.view addSubview:turboButton];
+    turboButton.frame=CGRectMake(0,450,width,46);
+    [turboButton addTarget:self action:@selector(toggleTurbo:) forControlEvents:UIControlEventTouchUpInside];[menu addSubview:turboButton];
     NSArray *controls=[NSArray arrayWithObjects:toggle,settingsButton,pinToggle,advancedSettings,autoButton,turboButton,nil];
-    for(UIButton *b in controls){
-        b.backgroundColor=b==toggle?[UIColor colorWithRed:0.12 green:0.38 blue:0.70 alpha:1]:[UIColor colorWithRed:0.16 green:0.22 blue:0.31 alpha:1];
-        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:[UIColor lightGrayColor] forState:UIControlStateDisabled];
-        b.titleLabel.font=[UIFont boldSystemFontOfSize:17];b.layer.cornerRadius=8;b.clipsToBounds=YES;
-    }
+    for(UIButton *b in controls)LabButtonTheme(b,b==toggle,17);
     [self updateSettings];
     window.rootViewController=controller;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(restartAudio:) name:@"LabRestartAudio" object:nil];
@@ -291,7 +306,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
 -(void)togglePin:(id)sender {
     (void)sender;if(raop)return;
     requirePin=!requirePin;
-    [pinToggle setTitle:requirePin?@"Codigo: ligado":@"Codigo: desligado" forState:UIControlStateNormal];
+    [pinToggle setTitle:requirePin?@"Código: ligado":@"Código: desligado" forState:UIControlStateNormal];
     [self savePreferences];
 }
 -(const char *)password:(int *)len {
@@ -308,7 +323,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         @synchronized(videoLock) {
             if(!stopping && generation==authGeneration) {
                 awaitingFrame=YES;
-                status.text=[NSString stringWithFormat:@"Codigo AirPlay: %@\nDigite no iPhone. Video H.264 e audio experimental.",code];
+                status.text=[NSString stringWithFormat:@"Código AirPlay: %@\nDigite o código no iPhone.",code];
             }
         }
     });
@@ -368,7 +383,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 @synchronized(videoLock){
                     if(!stopping && generation==authGeneration){
                         awaitingFrame=YES;
-                        status.text=@"AirView 62\nAguardando nova conexao.";
+                        status.text=@"Aguardando nova conexão.";
                     }
                 }
             });
@@ -472,7 +487,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     videoSync.enabled=!fullHDTrial;
     awaitingFrame=YES;
     lastFrames=0;lastPresented=0;lastStats=CACurrentMediaTime();
-    status.text=sessionRequirePin?@"AirView\nSelecione no iPhone para gerar o codigo.":@"AirView\nAguardando iPhone - rede privada";
+    status.text=sessionRequirePin?@"Selecione AirView 62 no iPhone para gerar o código.":@"Aguardando iPhone · Selecione AirView 62 no espelhamento";
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
@@ -494,7 +509,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
         const char *stage="idle";
         switch(d.stage){case LAB_CONVERT:stage="convert";break;case LAB_SETUP:stage="setup";break;case LAB_DECODE:stage="decode";break;case LAB_WAIT:stage="wait";break;case LAB_COPY:stage="copy";break;case LAB_RESET:stage="reset";break;case LAB_FLUSH:stage="flush";break;default:break;}
         if(!awaitingFrame && st.width && st.height){
-            NSString *label=[NSString stringWithFormat:@"Conectado | %u x %u\nToque na imagem para tela cheia",st.width,st.height];
+            NSString *label=[NSString stringWithFormat:@"Conectado · %u × %u\nToque na imagem para tela cheia",st.width,st.height];
             if(![status.text isEqualToString:label])status.text=label;
         }
         if(diagnosticLog){
@@ -541,7 +556,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 LabHDProfile logProfile=lab_hd_profile(hdFPS);
                 unsigned logW=selectedProfile==0?854u:selectedProfile==1?1280u:logProfile.width;
                 unsigned logH=selectedProfile==0?480u:selectedProfile==1?720u:logProfile.height;
-                fprintf(diagnosticLog," rxBuild=64 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                fprintf(diagnosticLog," rxBuild=65 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
                     fullHDTrial?logProfile.fps:0u,fullHDTrial?logProfile.fps:30u,fullHDTrial&&lab_hd_is_mid(logProfile.id)?logProfile.id:0u,logW,logH,d.pixelFormat,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 fprintf(diagnosticLog," profileID=%u paceBypass=%u adaptiveDefers=%u",selectedProfile==2?logProfile.id:(unsigned)selectedProfile,d.paceBypass-lastDiag.paceBypass,d.adaptiveDefers-lastDiag.adaptiveDefers);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;

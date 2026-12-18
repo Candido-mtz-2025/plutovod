@@ -23,7 +23,7 @@
     UILabel *status;
     UIButton *toggle,*pinToggle,*settingsButton,*autoButton;
     BOOL settingsOpen,autoSync,fullHDTrial;
-    unsigned syncBadStreak,syncRepairs,syncGeneration;
+    unsigned syncBadStreak,syncRepairs,syncGeneration,manualAudioRestarts;
     CFTimeInterval lastSyncReset;
     BOOL requirePin,sessionRequirePin;
     UISegmentedControl *videoSync;
@@ -389,7 +389,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     if(fullHDTrial){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setBool:YES forKey:@"AVHDActive"];[d synchronize];}
     if(fullHDTrial)videoSync.selectedSegmentIndex=0;
     settingsOpen=advancedOpen=NO;[self updateSettings];settingsButton.enabled=NO;
-    syncBadStreak=syncRepairs=syncGeneration=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();
+    syncBadStreak=syncRepairs=syncGeneration=syncWindow=syncSamples=manualAudioRestarts=0;lastSyncReset=CACurrentMediaTime();
     status.text=@"Preparando receptor...";
     lab_diag_reset();memset(&lastDiag,0,sizeof(lastDiag));
     lab_audio_begin();
@@ -476,7 +476,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     [toggle setTitle:@"Parar espelhamento" forState:UIControlStateNormal];
     [UIApplication sharedApplication].idleTimerDisabled=YES;
 }
--(void)restartAudio:(NSNotification *)n { (void)n;if(raop){syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();lab_audio_flush();} }
+-(void)restartAudio:(NSNotification *)n { (void)n;if(raop){manualAudioRestarts++;syncBadStreak=syncWindow=syncSamples=0;lastSyncReset=CACurrentMediaTime();lab_audio_flush();} }
 -(void)audioTick:(NSTimer *)t { (void)t;lab_audio_pump(); }
 -(void)tick:(NSTimer *)t {
     (void)t;
@@ -511,7 +511,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
             if(diagnosticLog && size>=0 && size<1048576){
                 fprintf(diagnosticLog,"rx=%u return=%u image=%u screen=%u stage=%s idr=%u nodim=%u reset=%u flush=%u pause=%u resume=%u empty=%u bad=%u dim=%u result=%d sps=%ux%u fb=%u timeout=%u renew=%u teardown=%u close=%u tcpEnd=%u vr=%u/%d cr=%u/%d skipCopy=%u workMs=%d peakMs=%d lagMs=%d lagValid=%d tdA=%u tdV=%u audio=%u aFormat=%u aCodec=%u aFlush=%u setupV=%u setupA=%u setupUnknown=%u ntpFail=%u ntpUpdate=%u attempted=%ux%u spsResult=%d sizeReject=%u spsReject=%u vtFail=%u vtStatus=%d vtCb=%d aUdp=%u aSync=%u aMarker=%u aSockFail=%u",
                     d.rx,d.returned,d.images,d.presented,stage,d.keywait,d.nodims,d.resets,d.flushes,d.pauses,d.resumes,d.empty,d.bad,d.dimensions,d.lastResult,d.spsWidth,d.spsHeight,d.feedback,d.timeouts,d.renewals,d.teardowns,d.closed,d.tcpends,d.videoResets,d.resetType,d.connResets,d.connReason,d.skippedCopies,d.workMs,d.peakWorkMs,d.lagMs,d.lagValid,d.teardownAudio,d.teardownVideo,d.audioPackets,d.audioFormats,d.audioCodec,d.audioFlushes,d.setupVideo,d.setupAudio,d.setupUnknown,d.ntpFail,d.ntpUpdate,d.attemptedWidth,d.attemptedHeight,d.spsResult,d.rejectedSize,d.rejectedSps,d.vtFailures,d.vtStatus,d.vtCallbackStatus,d.audioUdp,d.audioSync,d.audioMarkers,d.audioSocketFail);
-                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u catchupCap=%u catchupEscalations=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS,d.catchupCap,d.catchupEscalations);
+                fprintf(diagnosticLog," catchup=%u catchupEntries=%u catchupSkips=%u copyFPS=%u selectedFPS=%u catchupCap=%u catchupEscalations=%u catchupRecoveries=%u",d.catchup,d.catchupEntries,d.catchupSkips,d.copyFPS,d.selectedFPS,d.catchupCap,d.catchupEscalations,d.catchupRecoveries);
                 unsigned dc=d.decodeSamples-lastDiag.decodeSamples,cc=d.copySamples-lastDiag.copySamples;
                 fprintf(diagnosticLog," decodeUs=%u copyUs=%u decodeAvgUs=%u copyAvgUs=%u copyBytes=%u sourceBytes=%u",d.decodeUs,d.copyUs,dc?(unsigned)((d.decodeTotalUs-lastDiag.decodeTotalUs)/dc):0,cc?(unsigned)((d.copyTotalUs-lastDiag.copyTotalUs)/cc):0,d.copyBytes,d.sourceBytes);
                 unsigned gc=d.gpuRenderSamples-lastDiag.gpuRenderSamples;
@@ -520,7 +520,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 fprintf(diagnosticLog," presentDriver=%u presentGapMs=%u presentGapPeakMs=%u presentStutters=%u",d.presentDriver,d.presentGapMs,d.presentGapPeakMs,d.presentStutters);
                 fprintf(diagnosticLog," sampleMs=%.0f rxFPS=%.2f screenFPS=%.2f paceEnabled=%u paceActive=%u paceDefers=%u gapShort=%u gapNormal=%u gapLong=%u gapVeryLong=%u",dt*1000.0,rx/dt,shown/dt,d.paceEnabled,d.paceActive,d.paceDefers,d.gapShort-lastDiag.gapShort,d.gapNormal-lastDiag.gapNormal,d.gapLong-lastDiag.gapLong,d.gapVeryLong-lastDiag.gapVeryLong);
                 fprintf(diagnosticLog," gpuHoldQueue=%u gpuHoldPeak=%u gpuHoldOverflow=%u gpuHoldMs=%u",d.gpuHoldQueue,d.gpuHoldPeak,d.gpuHoldOverflow,d.gpuHoldMs);
-                fprintf(diagnosticLog," fullHDTrial=%u fullHDBlocked=%u autoSync=%u syncBadStreak=%u syncRepairs=%u",d.fullHDTrial,d.fullHDBlocked,autoSync?1:0,syncBadStreak,syncRepairs);
+                fprintf(diagnosticLog," fullHDTrial=%u fullHDBlocked=%u autoSync=%u syncBadStreak=%u syncRepairs=%u aqManualRestarts=%u",d.fullHDTrial,d.fullHDBlocked,autoSync?1:0,syncBadStreak,syncRepairs,manualAudioRestarts);
                 task_basic_info_data_t mem;mach_msg_type_number_t memCount=TASK_BASIC_INFO_COUNT;
                 kern_return_t memStatus=task_info(mach_task_self(),TASK_BASIC_INFO,(task_info_t)&mem,&memCount);
                 fprintf(diagnosticLog," pendingReplace=%u budgetSkip=%u residentKB=%lu memoryStatus=%d syncWindowBad=%u syncWindowSamples=%u",d.pendingReplace,d.skippedCopies,memStatus==KERN_SUCCESS?(unsigned long)(mem.resident_size/1024):0,(int)memStatus,syncBadStreak,syncSamples);
@@ -541,11 +541,9 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 LabHDProfile logProfile=lab_hd_profile(hdFPS);
                 unsigned logW=selectedProfile==0?854u:selectedProfile==1?1280u:logProfile.width;
                 unsigned logH=selectedProfile==0?480u:selectedProfile==1?720u:logProfile.height;
-                fprintf(diagnosticLog," rxBuild=63 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                fprintf(diagnosticLog," rxBuild=64 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
                     fullHDTrial?logProfile.fps:0u,fullHDTrial?logProfile.fps:30u,fullHDTrial&&lab_hd_is_mid(logProfile.id)?logProfile.id:0u,logW,logH,d.pixelFormat,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 fprintf(diagnosticLog," profileID=%u paceBypass=%u adaptiveDefers=%u",selectedProfile==2?logProfile.id:(unsigned)selectedProfile,d.paceBypass-lastDiag.paceBypass,d.adaptiveDefers-lastDiag.adaptiveDefers);
-                fprintf(diagnosticLog," phaseDefers=%u phaseShown=%u phaseReplaces=%u phaseMisses=%u phaseGuardTrips=%u",
-                    d.phaseDefers-lastDiag.phaseDefers,d.phaseShown-lastDiag.phaseShown,d.phaseReplaces-lastDiag.phaseReplaces,d.phaseMisses-lastDiag.phaseMisses,d.phaseGuardTrips);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;
                 lab_audio_log(diagnosticLog);
                 fflush(diagnosticLog);

@@ -66,7 +66,7 @@ typedef struct {
     int resetType,connReason,lagMs,lagValid,workMs,peakWorkMs;
     int stage,lastResult;
     uint64_t presentPts,presentTick;
-    unsigned catchup,catchupEntries,catchupSkips,copyFPS,selectedFPS,catchupCap,catchupEscalations;
+    unsigned catchup,catchupEntries,catchupSkips,copyFPS,selectedFPS,catchupCap,catchupEscalations,catchupRecoveries;
     unsigned decodeUs,copyUs,decodeSamples,copySamples,copyBytes,sourceBytes,pixelFormat;
     uint64_t decodeTotalUs,copyTotalUs,vtSubmitTotalUs,vtWaitTotalUs;
     unsigned gpuActive,gpuFrames,gpuRenderUs,gpuRenderSamples,gpuRenderFailures;
@@ -83,7 +83,6 @@ typedef struct {
     unsigned presentDriver,presentGapMs,presentGapPeakMs,presentStutters;
     unsigned paceEnabled,paceActive,paceDefers,gapShort,gapNormal,gapLong,gapVeryLong;
     unsigned paceBypass,adaptiveDefers;
-    unsigned phaseDefers,phaseShown,phaseReplaces,phaseMisses,phaseGuardTrips;
 } LabDiag;
 void lab_diag_event(LabDiagEvent e,int result);
 void lab_diag_format(unsigned w,unsigned h);

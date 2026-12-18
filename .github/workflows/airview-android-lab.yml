@@ -1,0 +1,28 @@
+name: AirView Android lab
+on:
+  push:
+    branches: [airview-android-lab]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build APK
+        run: bash airview-android-lab/ci/build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-android-tx01
+          path: out-android/AirView-TX-01.apk
+  ipad:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang llvm build-essential autoconf automake libtool uuid-dev libssl-dev
+      - name: Build iPad receiver
+        run: bash airview-android-lab/ci/build-ipad.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-android-rx01
+          path: out-ipad/AirView-Android-RX01.tar.gz

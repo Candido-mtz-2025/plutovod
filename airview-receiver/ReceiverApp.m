@@ -242,7 +242,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
     brand.textColor=LabGray(0.96);brand.backgroundColor=[UIColor clearColor];
     [menu addSubview:brand];
     UILabel *version=[[[UILabel alloc] initWithFrame:CGRectMake(width-90,19,90,23)] autorelease];
-    version.text=@"RX65";version.font=[UIFont systemFontOfSize:15];
+    version.text=@"RX66";version.font=[UIFont systemFontOfSize:15];
     version.textColor=LabGray(0.60);version.backgroundColor=[UIColor clearColor];version.textAlignment=UITextAlignmentRight;
     [menu addSubview:version];
     status=[[UILabel alloc] initWithFrame:CGRectMake(0,52,width,52)];
@@ -556,7 +556,7 @@ static float hls_remove_disabled(void *ctx) { (void)ctx;return 0; }
                 LabHDProfile logProfile=lab_hd_profile(hdFPS);
                 unsigned logW=selectedProfile==0?854u:selectedProfile==1?1280u:logProfile.width;
                 unsigned logH=selectedProfile==0?480u:selectedProfile==1?720u:logProfile.height;
-                fprintf(diagnosticLog," rxBuild=65 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
+                fprintf(diagnosticLog," rxBuild=66 hdRequestedFPS=%u hdAdvertisedFPS=%u midMode=%u requestedWidth=%u requestedHeight=%u pixelFormat=%u cbN=%u cbGapN=%u cbIdleN=%u cbPtsN=%u cbOverlap=%u cbAvgUs=%u cbLockAvgUs=%u cbPushAvgUs=%u cbGapAvgUs=%u cbIdleAvgUs=%u cbPtsAvgUs=%u gpuStageN=%u gpuTextureAvgUs=%u gpuFinishAvgUs=%u gpuPresentAvgUs=%u gpuFlushAvgUs=%u",
                     fullHDTrial?logProfile.fps:0u,fullHDTrial?logProfile.fps:30u,fullHDTrial&&lab_hd_is_mid(logProfile.id)?logProfile.id:0u,logW,logH,d.pixelFormat,cb,cg,ci,cp,d.cbOverlap,cb?(unsigned)((d.cbTotalUs-lastDiag.cbTotalUs)/cb):0,cb?(unsigned)((d.cbLockTotalUs-lastDiag.cbLockTotalUs)/cb):0,cb?(unsigned)((d.cbPushTotalUs-lastDiag.cbPushTotalUs)/cb):0,cg?(unsigned)((d.cbGapTotalUs-lastDiag.cbGapTotalUs)/cg):0,ci?(unsigned)((d.cbIdleTotalUs-lastDiag.cbIdleTotalUs)/ci):0,cp?(unsigned)((d.cbPtsTotalUs-lastDiag.cbPtsTotalUs)/cp):0,gs,gs?(unsigned)((d.gpuTextureTotalUs-lastDiag.gpuTextureTotalUs)/gs):0,gs?(unsigned)((d.gpuFinishTotalUs-lastDiag.gpuFinishTotalUs)/gs):0,gs?(unsigned)((d.gpuPresentTotalUs-lastDiag.gpuPresentTotalUs)/gs):0,gs?(unsigned)((d.gpuFlushTotalUs-lastDiag.gpuFlushTotalUs)/gs):0);
                 fprintf(diagnosticLog," profileID=%u paceBypass=%u adaptiveDefers=%u",selectedProfile==2?logProfile.id:(unsigned)selectedProfile,d.paceBypass-lastDiag.paceBypass,d.adaptiveDefers-lastDiag.adaptiveDefers);
                 reading=lab_audio_sync_log(diagnosticLog,d.presentPts,d.presentTick);loggedSync=YES;

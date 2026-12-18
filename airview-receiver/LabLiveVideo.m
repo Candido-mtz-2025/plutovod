@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <MediaPlayer/MPVolumeView.h>
 #import <QuartzCore/QuartzCore.h>
 #import <QuartzCore/CADisplayLink.h>
 #import <QuartzCore/CAEAGLLayer.h>
@@ -389,6 +390,8 @@ static void LabReleaseHeld(LabHeldImage f) {
     BOOL advancedVisible,fullHDTrial;
     UISegmentedControl *liveSync;
     UILabel *fpsLabel;
+    UIView *settingsPanel;
+    UISlider *brightnessSlider;
     unsigned selectedFPS,fpsBaseCount;
     CFAbsoluteTime fpsBaseTime;
     NSTimer *controlsTimer;
@@ -415,6 +418,9 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(BOOL)submitPixel:(CVPixelBufferRef)pixel inset:(CGSize)value pts:(uint64_t)pts;
 -(void)ensureDriver;
 -(void)toggleAdvanced:(id)sender;
+-(void)ensureSettingsPanel;
+-(void)changeBrightness:(UISlider *)sender;
+-(void)armControlsTimer;
 -(void)setFullHDTrial:(BOOL)enabled;
 -(void)enableDefaultPace;
 -(void)presentTick:(id)timer;
@@ -438,7 +444,65 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)cancelControlsTimer;
 -(void)counts:(LabVideoStats *)out;
 @end
+static UILabel *LabSettingLabel(NSString *title,CGRect frame,CGFloat fontSize) {
+    UILabel *label=[[[UILabel alloc] initWithFrame:frame] autorelease];
+    label.backgroundColor=[UIColor clearColor];
+    label.textColor=LabGray(0.94);
+    label.font=[UIFont systemFontOfSize:fontSize];
+    label.text=title;
+    return label;
+}
+static BOOL LabControlTracking(UIView *container) {
+    if([container isKindOfClass:[UIControl class]]&&[(UIControl *)container isTracking])return YES;
+    for(UIView *child in container.subviews)if(LabControlTracking(child))return YES;
+    return NO;
+}
 @implementation LabLiveSurface
+-(void)ensureSettingsPanel {
+    if(settingsPanel||!view)return;
+    CGFloat width=MIN(460.0,view.bounds.size.width-16.0);
+    if(width<240.0)return;
+    settingsPanel=[[[UIView alloc] initWithFrame:CGRectMake((view.bounds.size.width-width)/2.0,60,width,116)] autorelease];
+    settingsPanel.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin;
+    settingsPanel.backgroundColor=[UIColor colorWithWhite:0.055 alpha:0.96];
+    settingsPanel.layer.cornerRadius=8;settingsPanel.layer.borderWidth=1;
+    settingsPanel.layer.borderColor=[LabGray(0.38) CGColor];
+    settingsPanel.clipsToBounds=YES;
+    [settingsPanel addSubview:LabSettingLabel(@"Brilho",CGRectMake(16,8,78,44),17)];
+    brightnessSlider=[[[UISlider alloc] initWithFrame:CGRectMake(96,8,width-112,44)] autorelease];
+    brightnessSlider.minimumValue=0.05;brightnessSlider.maximumValue=1.0;
+    brightnessSlider.minimumTrackTintColor=LabGray(0.90);
+    brightnessSlider.maximumTrackTintColor=LabGray(0.30);
+    brightnessSlider.accessibilityLabel=@"Brilho da tela";
+    [brightnessSlider addTarget:self action:@selector(changeBrightness:) forControlEvents:UIControlEventValueChanged];
+    [settingsPanel addSubview:brightnessSlider];
+    [settingsPanel addSubview:LabSettingLabel(@"Volume",CGRectMake(16,64,78,44),17)];
+    /* Load only when the viewer opens Ajustes, on the main thread.
+       MPVolumeView is the native system volume UI, independent of RTP/AQ. */
+    static void *mediaPlayerHandle=NULL;
+    if(!mediaPlayerHandle)mediaPlayerHandle=dlopen("/System/Library/Frameworks/MediaPlayer.framework/MediaPlayer",RTLD_LAZY|RTLD_LOCAL);
+    Class volumeClass=NSClassFromString(@"MPVolumeView");
+    if(volumeClass){
+        MPVolumeView *volume=[[volumeClass alloc] initWithFrame:CGRectMake(96,70,width-112,32)];
+        if([volume respondsToSelector:@selector(setShowsRouteButton:)])
+            [volume setShowsRouteButton:NO];
+        if([volume respondsToSelector:@selector(setShowsVolumeSlider:)])
+            [volume setShowsVolumeSlider:YES];
+        if([volume isKindOfClass:[UIView class]]){
+            [(UIView *)volume setBackgroundColor:[UIColor clearColor]];
+            [(UIView *)volume setAccessibilityLabel:@"Volume do iPad"];
+            [settingsPanel addSubview:volume];
+        }
+        [volume release];
+    }else{
+        [settingsPanel addSubview:LabSettingLabel(@"Use os botões laterais",CGRectMake(96,64,width-112,44),14)];
+    }
+    [view addSubview:settingsPanel];
+    settingsPanel.hidden=YES;
+}
+-(void)changeBrightness:(UISlider *)sender {
+    [UIScreen mainScreen].brightness=MAX(0.05,MIN(1.0,sender.value));
+}
 -(BOOL)wantsGPU {
     @synchronized(self){return !closed&&!gpuDisabled&&!gpuManualCPU&&delayMs<=60&&(!delayMs||holdTimebase.denom);}
 }
@@ -749,6 +813,11 @@ static void LabReleaseHeld(LabHeldImage f) {
 -(void)cancelControlsTimer {
     [controlsTimer invalidate];[controlsTimer release];controlsTimer=nil;
 }
+-(void)armControlsTimer {
+    [self cancelControlsTimer];
+    controlsTimer=[[NSTimer timerWithTimeInterval:advancedVisible?12.0:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
+    [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
+}
 -(void)showControls {
     if(!view||!full)return;
     [self cancelControlsTimer];
@@ -758,14 +827,28 @@ static void LabReleaseHeld(LabHeldImage f) {
     advancedButton.hidden=NO;[advancedButton setTitle:advancedVisible?@"Fechar ajustes":@"Ajustes" forState:UIControlStateNormal];
     liveSync.enabled=!fullHDTrial;
     audioButton.hidden=NO;exitButton.hidden=NO;liveSync.hidden=!advancedVisible||fullHDTrial;fpsLabel.hidden=!advancedVisible;
-    controlsTimer=[[NSTimer timerWithTimeInterval:5.0 target:self selector:@selector(hideControlsTick:) userInfo:nil repeats:NO] retain];
-    [[NSRunLoop mainRunLoop] addTimer:controlsTimer forMode:NSRunLoopCommonModes];
+    if(advancedVisible){
+        [self ensureSettingsPanel];
+        if(settingsPanel){
+            CGRect r=settingsPanel.frame;
+            r.origin.x=(view.bounds.size.width-r.size.width)/2.0;
+            r.origin.y=fullHDTrial?60:106;
+            settingsPanel.frame=r;
+            brightnessSlider.value=MAX(0.05,[UIScreen mainScreen].brightness);
+            settingsPanel.hidden=NO;
+        }
+    }else settingsPanel.hidden=YES;
+    [self armControlsTimer];
 }
 -(void)hideControls {
     [self cancelControlsTimer];
-    advancedVisible=NO;advancedButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;
+    advancedVisible=NO;advancedButton.hidden=YES;audioButton.hidden=YES;exitButton.hidden=YES;liveSync.hidden=YES;fpsLabel.hidden=YES;settingsPanel.hidden=YES;
 }
--(void)hideControlsTick:(NSTimer *)timer { if(timer==controlsTimer)[self hideControls]; }
+-(void)hideControlsTick:(NSTimer *)timer {
+    if(timer!=controlsTimer)return;
+    if(advancedVisible&&settingsPanel&&LabControlTracking(settingsPanel)){[self armControlsTimer];return;}
+    [self hideControls];
+}
 -(void)pinch:(UIPinchGestureRecognizer *)gesture {
     if(!view||!full)return;
     if(gesture.state==UIGestureRecognizerStateBegan){pinchStart=[view zoom];[self hideControls];}
@@ -777,7 +860,7 @@ static void LabReleaseHeld(LabHeldImage f) {
 }
 -(BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
     (void)g;UIView *v=touch.view;
-    while(v&&v!=view){if([v isKindOfClass:[UIControl class]])return NO;v=v.superview;}
+    while(v&&v!=view){if(v==settingsPanel||[v isKindOfClass:[UIControl class]])return NO;v=v.superview;}
     return YES;
 }
 -(void)restartAudio:(id)sender {
@@ -803,7 +886,7 @@ static void LabReleaseHeld(LabHeldImage f) {
                 [self hideControls];
                 if(view&&full)[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
                 [view removeFromSuperview];[view release];view=nil;full=NO;
-                audioButton=nil;exitButton=nil;advancedButton=nil;liveSync=nil;fpsLabel=nil;
+                audioButton=nil;exitButton=nil;advancedButton=nil;liveSync=nil;fpsLabel=nil;settingsPanel=nil;brightnessSlider=nil;
             }
         });
     }

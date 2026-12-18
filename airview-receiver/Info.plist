@@ -1,15 +1,75 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>AirViewReceiver</string>
-<key>CFBundleIdentifier</key><string>com.medialite.airviewreceiver</string>
-<key>CFBundleName</key><string>AirView Receiver</string>
-<key>CFBundleDisplayName</key><string>AirView</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>60</string>
-<key>CFBundleShortVersionString</key><string>0.65</string>
-<key>MinimumOSVersion</key><string>5.1</string>
-<key>UIDeviceFamily</key><array><integer>2</integer></array>
-<key>UIRequiredDeviceCapabilities</key><array><string>armv7</string></array>
-<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>AirViewReceiver</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.medialite.airviewreceiver</string>
+	<key>CFBundleName</key>
+	<string>AirView Receiver</string>
+	<key>CFBundleDisplayName</key>
+	<string>AirView</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>62</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.66</string>
+	<key>MinimumOSVersion</key>
+	<string>5.1</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>2</integer>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>armv7</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>CFBundleIconFile</key>
+	<string>Icon-72.png</string>
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>Icon-72</string>
+		<string>Icon-Small-50</string>
+		<string>Icon-Small</string>
+	</array>
+	<key>UIPrerenderedIcon</key>
+	<true/>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon-72</string>
+				<string>Icon-Small-50</string>
+				<string>Icon-Small</string>
+			</array>
+			<key>UIPrerenderedIcon</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon-72</string>
+				<string>Icon-Small-50</string>
+				<string>Icon-Small</string>
+			</array>
+			<key>UIPrerenderedIcon</key>
+			<true/>
+		</dict>
+	</dict>
+</dict>
+</plist>

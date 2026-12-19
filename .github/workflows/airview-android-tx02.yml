@@ -25,16 +25,24 @@ jobs:
           tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           mkdir -p out-tx02/classes out-tx02/dex out-tx02/src
           sed 's/^package com.medialite.airviewsender;$/package com.medialite.airviewsender.tx02;/' airview-android-lab/android/src/com/medialite/airviewsender/CastService.java > out-tx02/src/CastService.java
-          cp "$base/MainActivity.java" out-tx02/src/
+          sed 's/android.R.drawable.ic_menu_slideshow/getApplicationInfo().icon/' "$base/MainActivity.java" > out-tx02/src/MainActivity.java
+          mkdir -p out-tx02/res/drawable
+          cat > out-tx02/res/drawable/airview_tile.xml <<'ICON'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M3,3h18a1,1 0 0,1 1,1v14a1,1 0 0,1 -1,1h-8v-2h7V5H4v4H2V4a1,1 0 0,1 1,-1zM2,12v2a8,8 0 0,1 8,8h2A10,10 0 0,0 2,12zM2,16v2a4,4 0 0,1 4,4h2A6,6 0 0,0 2,16zM2,20h2v2H2z"/>
+          </vector>
+          ICON
+          sed 's#@android:drawable/ic_menu_slideshow#@drawable/airview_tile#g' "$base/AndroidManifest.xml" > out-tx02/AndroidManifest.xml
+          "$tools/aapt2" compile --dir out-tx02/res -o out-tx02/res.zip
           javac -source 8 -target 8 -encoding UTF-8 -cp "$platform" -d out-tx02/classes out-tx02/src/*.java
           "$tools/d8" --min-api 29 --lib "$platform" --output out-tx02/dex $(find out-tx02/classes -name '*.class')
-          "$tools/aapt2" link -I "$platform" --manifest "$base/AndroidManifest.xml" -o out-tx02/unsigned.apk
+          "$tools/aapt2" link -I "$platform" --manifest out-tx02/AndroidManifest.xml -o out-tx02/unsigned.apk out-tx02/res.zip
           (cd out-tx02/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 out-tx02/unsigned.apk out-tx02/aligned.apk
           keytool -genkeypair -keystore out-tx02/test.jks -storepass android -keypass android -alias airviewtest -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=AirView TX02 test'
           "$tools/apksigner" sign --ks out-tx02/test.jks --ks-pass pass:android --key-pass pass:android --out out-tx02/AirView-TX-02.apk out-tx02/aligned.apk
           "$tools/apksigner" verify --verbose out-tx02/AirView-TX-02.apk
-          "$tools/aapt" dump badging out-tx02/AirView-TX-02.apk
+          "$tools/aapt2" dump badging out-tx02/AirView-TX-02.apk
       - uses: actions/upload-artifact@v4
         with:
           name: airview-android-tx02

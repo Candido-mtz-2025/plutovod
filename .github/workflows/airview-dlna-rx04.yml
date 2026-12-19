@@ -1,0 +1,25 @@
+name: AirView DLNA RX04
+on:
+  push:
+    branches: [airview-dlna-rx04-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipad:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test UPnP discovery and playback controls
+        run: bash airview-dlna-rx04/tests/test.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang llvm build-essential autoconf automake libtool uuid-dev libssl-dev
+      - name: Build and sign iPad 1 receiver
+        run: bash airview-dlna-rx04/ci/build-ipad.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-dlna-rx04
+          path: out-dlna-rx04/AirView-DLNA-RX04.app.tar.gz
+          if-no-files-found: error

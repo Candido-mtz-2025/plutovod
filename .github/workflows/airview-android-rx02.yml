@@ -1,0 +1,28 @@
+name: AirView Android RX02
+on:
+  push:
+    branches: [airview-android-rx02-lab]
+    paths:
+      - 'airview-android-rx02/**'
+      - '.github/workflows/airview-android-rx02.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipad:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test AVX1, PCM and video regressions
+        run: bash airview-android-rx02/test-linux.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang llvm build-essential autoconf automake libtool uuid-dev libssl-dev
+      - name: Build and sign iPad 1 receiver
+        run: bash airview-android-rx02/ci/build-ipad.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-android-rx02
+          path: out-rx02/AirView-Android-RX02.app.tar.gz
+          if-no-files-found: error

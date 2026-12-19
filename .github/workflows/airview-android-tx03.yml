@@ -1,0 +1,49 @@
+name: AirView Android TX03
+on:
+  push:
+    branches: [airview-android-tx03-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build TX03 with remembered pairing and adaptive orientation
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=airview-android-tx03
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          platform="$sdk/platforms/android-35/android.jar"
+          test -f "$platform" || sdkmanager 'platforms;android-35'
+          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          mkdir -p out-tx03/classes out-tx03/dex out-tx03/src
+          cp "$base/CastService.java" out-tx03/src/
+          sed 's/android.R.drawable.ic_menu_slideshow/getApplicationInfo().icon/' "$base/MainActivity.java" > out-tx03/src/MainActivity.java
+          mkdir -p out-tx03/res/drawable
+          cat > out-tx03/res/drawable/airview_tile.xml <<'ICON'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M3,3h18a1,1 0 0,1 1,1v14a1,1 0 0,1 -1,1h-8v-2h7V5H4v4H2V4a1,1 0 0,1 1,-1zM2,12v2a8,8 0 0,1 8,8h2A10,10 0 0,0 2,12zM2,16v2a4,4 0 0,1 4,4h2A6,6 0 0,0 2,16zM2,20h2v2H2z"/>
+          </vector>
+          ICON
+          sed 's#@android:drawable/ic_menu_slideshow#@drawable/airview_tile#g' "$base/AndroidManifest.xml" > out-tx03/AndroidManifest.xml
+          "$tools/aapt2" compile --dir out-tx03/res -o out-tx03/res.zip
+          javac -source 8 -target 8 -encoding UTF-8 -cp "$platform" -d out-tx03/classes out-tx03/src/*.java
+          "$tools/d8" --min-api 29 --lib "$platform" --output out-tx03/dex $(find out-tx03/classes -name '*.class')
+          "$tools/aapt2" link -I "$platform" --manifest out-tx03/AndroidManifest.xml -o out-tx03/unsigned.apk out-tx03/res.zip
+          (cd out-tx03/dex && zip -q ../unsigned.apk classes.dex)
+          "$tools/zipalign" -f 4 out-tx03/unsigned.apk out-tx03/aligned.apk
+          keytool -genkeypair -keystore out-tx03/test.jks -storepass android -keypass android -alias airviewtest -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=AirView TX03 test'
+          "$tools/apksigner" sign --ks out-tx03/test.jks --ks-pass pass:android --key-pass pass:android --out out-tx03/AirView-TX-03.apk out-tx03/aligned.apk
+          "$tools/apksigner" verify --verbose out-tx03/AirView-TX-03.apk
+          "$tools/aapt2" dump badging out-tx03/AirView-TX-03.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-android-tx03
+          path: out-tx03/AirView-TX-03.apk
+          if-no-files-found: error

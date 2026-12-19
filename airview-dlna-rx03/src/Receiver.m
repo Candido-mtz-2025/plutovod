@@ -150,8 +150,7 @@ static NSString *mediaFormat(AVPlayerItem *i){
 -(void)retryNetwork:(NSString*)reason {
  if(!should_retry(requested,legacy,retries)){[self failure:reason];return;}
  retries++;resumePos=resume_point(lastPos,lastDuration);requested=NO;[self loadEngine];[self startAttempt];
- diagnostic.text=[NSString stringWithFormat:@"%@• reconectando %d/%d
-Retomada: %.0fs",reason,retries,MAX_RETRIES,resumePos];
+ diagnostic.text=[NSString stringWithFormat:@"%@• reconectando %d/%d\nRetomada: %.0fs",reason,retries,MAX_RETRIES,resumePos];
 }
 -(double)bufferedAt:(double)position {
  double ahead=0;for(NSValue *v in item.loadedTimeRanges){CMTimeRange r=[v CMTimeRangeValue];double a=seconds(r.start),b=a+seconds(r.duration);if(a<=position+.25&&b>=position)ahead=fmax(ahead,b-position);}return ahead;
@@ -206,11 +205,8 @@ Retomada: %.0fs",reason,retries,MAX_RETRIES,resumePos];
   else {
    diagnostic.hidden=NO;[self showControls];NSTimeInterval stalled=now-progressAt;
    if(stalled>18&&!legacy){[self retryNetwork:@"Sem progresso no vídeo"];return;}
-   if(stalled>25){lastTimeout=YES;diagnostic.text=[NSString stringWithFormat:@"%@ • sem reprodução após %.0fs
-%@
-Teste o outro motor.",legacy?@"MediaPlayer":@"AVPlayer",stalled,format?format:@"Codec ainda não identificado"];}
-   else diagnostic.text=[NSString stringWithFormat:@"%@ • buffer %.1f/%ds • tentativa %d/%d
-%@ ",legacy?@"MediaPlayer":@"AVPlayer",ahead,bufferTarget,retries+1,MAX_RETRIES+1,format?format:@"Codec ainda não identificado"];
+   if(stalled>25){lastTimeout=YES;diagnostic.text=[NSString stringWithFormat:@"%@ • sem reprodução após %.0fs\n%@\nTeste o outro motor.",legacy?@"MediaPlayer":@"AVPlayer",stalled,format?format:@"Codec ainda não identificado"];}
+   else diagnostic.text=[NSString stringWithFormat:@"%@ • buffer %.1f/%ds • tentativa %d/%d\n%@ ",legacy?@"MediaPlayer":@"AVPlayer",ahead,bufferTarget,retries+1,MAX_RETRIES+1,format?format:@"Codec ainda não identificado"];
    dl_report(&control,"TRANSITIONING","OK",lastPos,lastDuration);
   }
  }else if(paused){dl_report(&control,"PAUSED_PLAYBACK","OK",pos,dur);}

@@ -1,0 +1,12 @@
+auto-crop: PASS
+RX64 catchup tests passed: thresholds, hysteresis, sampled trace, legacy equivalence (250000 frames)
+catchup: PASS
+frame pace: 666250 combinations passed, 13016 guarded extensions
+frame-pace: PASS
+Auto crop one-sided colored edges, fit SD/HD, manual fill, portrait: PASS
+video-fit: PASS
+VIDEO_SIZE_LIMIT_TESTS_OK
+SPS_DIMENSIONS_TESTS_OK
+AVC_BRIDGE_TESTS_OK
+AVX framing, dimensions, PIN, timestamp and PCM queue: PASS
+AVX TCP integration: fragmented handshake/header, PIN rejection, media, limit, cancel: PASS

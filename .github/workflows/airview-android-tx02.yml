@@ -1,0 +1,42 @@
+name: AirView Android TX02
+on:
+  push:
+    branches: [airview-android-tx02-lab]
+    paths:
+      - 'airview-android-tx02/**'
+      - '.github/workflows/airview-android-tx02.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build TX02 using original TX01 AVX1 transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=airview-android-tx02
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          platform="$sdk/platforms/android-35/android.jar"
+          test -f "$platform" || sdkmanager 'platforms;android-35'
+          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          mkdir -p out-tx02/classes out-tx02/dex out-tx02/src
+          sed 's/^package com.medialite.airviewsender;$/package com.medialite.airviewsender.tx02;/' airview-android-lab/android/src/com/medialite/airviewsender/CastService.java > out-tx02/src/CastService.java
+          cp "$base/MainActivity.java" out-tx02/src/
+          javac -source 8 -target 8 -encoding UTF-8 -cp "$platform" -d out-tx02/classes out-tx02/src/*.java
+          "$tools/d8" --min-api 29 --lib "$platform" --output out-tx02/dex $(find out-tx02/classes -name '*.class')
+          "$tools/aapt2" link -I "$platform" --manifest "$base/AndroidManifest.xml" -o out-tx02/unsigned.apk
+          (cd out-tx02/dex && zip -q ../unsigned.apk classes.dex)
+          "$tools/zipalign" -f 4 out-tx02/unsigned.apk out-tx02/aligned.apk
+          keytool -genkeypair -keystore out-tx02/test.jks -storepass android -keypass android -alias airviewtest -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=AirView TX02 test'
+          "$tools/apksigner" sign --ks out-tx02/test.jks --ks-pass pass:android --key-pass pass:android --out out-tx02/AirView-TX-02.apk out-tx02/aligned.apk
+          "$tools/apksigner" verify --verbose out-tx02/AirView-TX-02.apk
+          "$tools/aapt" dump badging out-tx02/AirView-TX-02.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airview-android-tx02
+          path: out-tx02/AirView-TX-02.apk
+          if-no-files-found: error
